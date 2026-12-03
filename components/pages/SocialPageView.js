@@ -598,7 +598,6 @@ export default function SocialPage() {
           >
             {showComposer ? ui.closeBtn : ui.postBtn}
           </button>
-          <Link href={isDemoSession() ? '/demo' : '/'} className="btn btn-secondary route-back-desktop-only">{t.backDashboard}</Link>
         </div>
       </div>
 

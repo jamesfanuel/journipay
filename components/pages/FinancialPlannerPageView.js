@@ -5,6 +5,7 @@ import Link from 'next/link';
 import AppNavigation from '@/components/AppNavigation';
 import CustomSelect from '@/components/CustomSelect';
 import CustomDatePicker from '@/components/CustomDatePicker';
+import ConfirmModal from '@/components/ConfirmModal';
 import { RefreshIcon, TrashIcon } from '@/components/AppIcons';
 import InfoCallout from '@/components/InfoCallout';
 import { DatePickerHelper } from '@/lib/date-picker';
@@ -127,6 +128,7 @@ export default function FinancialPlannerPageView() {
   const [ratioWarnMsg, setRatioWarnMsg] = useState('');
   const [txOverrides, setTxOverrides] = useState({});
   const [advisorModalOpen, setAdvisorModalOpen] = useState(false);
+  const [confirmState, setConfirmState] = useState(null);
 
   // Future State dream-goal inputs (calculates required salary!)
   const [dreamHousePrice, setDreamHousePrice] = useState(1500000000);
@@ -662,11 +664,60 @@ export default function FinancialPlannerPageView() {
     }
   }, [periodOptions, selectedPeriod]);
 
+  const availableYears = useMemo(() => {
+    const set = new Set();
+    periodOptions.forEach((ym) => {
+      const y = String(ym || '').slice(0, 4);
+      if (/^\d{4}$/.test(y)) set.add(y);
+    });
+    const curY = String(new Date().getFullYear());
+    if (set.size === 0) set.add(curY);
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [periodOptions]);
+
+  const selectedYearStr = String(selectedPeriod || '').slice(0, 4) || availableYears[0];
+  const selectedMonthStr = String(selectedPeriod || '').slice(5, 7) || '01';
+
+  const availableMonthsForYear = useMemo(() => {
+    const months = periodOptions
+      .filter((ym) => ym.startsWith(`${selectedYearStr}-`))
+      .map((ym) => ym.slice(5, 7));
+    const unique = Array.from(new Set(months)).sort((a, b) => a.localeCompare(b));
+    return unique.length > 0 ? unique : ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
+  }, [periodOptions, selectedYearStr]);
+
+  const MONTH_LABELS_ID = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+  const MONTH_LABELS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+  const periodIncome = useMemo(() => {
+    const curYear = new Date().getFullYear();
+    const selYear = parseInt(selectedYearStr, 10) || curYear;
+    if (selYear < curYear && Array.isArray(salaryJourney) && salaryJourney.length > 0) {
+      const match = [...salaryJourney]
+        .filter((j) => Number(j?.year) > 0 && Number(j?.year) <= selYear && Number(j?.salary) > 0)
+        .sort((a, b) => Number(b.year) - Number(a.year))[0];
+      if (match) {
+        return {
+          salary: Number(match.salary) || 0,
+          sideIncome: 0,
+          isHistorical: true,
+          sourceYear: Number(match.year),
+        };
+      }
+    }
+    return {
+      salary: monthlySalary,
+      sideIncome,
+      isHistorical: false,
+      sourceYear: curYear,
+    };
+  }, [selectedYearStr, salaryJourney, monthlySalary, sideIncome]);
+
   const analysis = useMemo(
     () =>
       analyzeFinancialPlan({
-        monthlySalary,
-        sideIncome,
+        monthlySalary: periodIncome.salary,
+        sideIncome: periodIncome.sideIncome,
         monthlyInstallment,
         monthlyOffering,
         transactions,
@@ -678,7 +729,7 @@ export default function FinancialPlannerPageView() {
         capRewardPct,
         capOfferingPct,
       }),
-    [monthlySalary, sideIncome, monthlyInstallment, monthlyOffering, transactions, txOverrides, selectedPeriod, targetSavingPct, capNeedsPct, capDebtPct, capRewardPct, capOfferingPct]
+    [periodIncome, monthlyInstallment, monthlyOffering, transactions, txOverrides, selectedPeriod, targetSavingPct, capNeedsPct, capDebtPct, capRewardPct, capOfferingPct]
   );
 
   const assetSummary = useMemo(() => {
@@ -1256,12 +1307,32 @@ export default function FinancialPlannerPageView() {
           <h2>{t.navFinancial || 'Jalur Keuangan'}</h2>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-          <div style={{ minWidth: '140px' }}>
+          <div style={{ minWidth: '105px' }}>
             <CustomSelect
-              value={selectedPeriod}
-              onChange={(val) => setSelectedPeriod(val)}
-              ariaLabel={isEn ? 'Receipt Month Period' : 'Periode Bulan Struk'}
-              options={periodOptions.map((p) => ({ value: p, label: p }))}
+              value={selectedYearStr}
+              onChange={(yr) => {
+                const candidate = `${yr}-${selectedMonthStr}`;
+                if (periodOptions.includes(candidate)) {
+                  setSelectedPeriod(candidate);
+                } else {
+                  const firstInYear = periodOptions.find((p) => p.startsWith(`${yr}-`));
+                  setSelectedPeriod(firstInYear || `${yr}-01`);
+                }
+              }}
+              ariaLabel={isEn ? 'Select Year' : 'Pilih Tahun'}
+              options={availableYears.map((y) => ({ value: y, label: y }))}
+            />
+          </div>
+          <div style={{ minWidth: '138px' }}>
+            <CustomSelect
+              value={selectedMonthStr}
+              onChange={(mo) => setSelectedPeriod(`${selectedYearStr}-${mo}`)}
+              ariaLabel={isEn ? 'Select Month' : 'Pilih Bulan'}
+              options={availableMonthsForYear.map((mo) => {
+                const idx = Math.max(0, Math.min(11, parseInt(mo, 10) - 1));
+                const lbl = isEn ? MONTH_LABELS_EN[idx] : MONTH_LABELS_ID[idx];
+                return { value: mo, label: lbl };
+              })}
             />
           </div>
           <button
@@ -1271,7 +1342,6 @@ export default function FinancialPlannerPageView() {
           >
             🧮 {isEn ? 'Calculate & Advisor' : 'Kalkulasi & Saran'}
           </button>
-          <Link href="/" className="btn btn-secondary route-back-desktop-only">{t.backDashboard}</Link>
         </div>
       </div>
 
@@ -1617,7 +1687,7 @@ export default function FinancialPlannerPageView() {
                     <div
                       style={{
                         display: 'grid',
-                        gridTemplateColumns: '1fr 105px 105px',
+                        gridTemplateColumns: '1fr minmax(128px, auto) minmax(128px, auto)',
                         gap: '8px',
                         padding: '6px 12px',
                         borderRadius: '10px',
@@ -1644,7 +1714,7 @@ export default function FinancialPlannerPageView() {
                           background: 'rgba(16, 185, 129, 0.08)',
                           border: '1px solid rgba(16, 185, 129, 0.28)',
                           display: 'grid',
-                          gridTemplateColumns: '1fr 105px 105px',
+                          gridTemplateColumns: '1fr minmax(128px, auto) minmax(128px, auto)',
                           alignItems: 'center',
                           gap: '8px',
                         }}
@@ -1687,7 +1757,7 @@ export default function FinancialPlannerPageView() {
                           background: analysis.sideIncome > 0 ? 'rgba(16, 185, 129, 0.08)' : 'var(--surface-alt)',
                           border: `1px solid ${analysis.sideIncome > 0 ? 'rgba(16, 185, 129, 0.28)' : 'var(--border)'}`,
                           display: 'grid',
-                          gridTemplateColumns: '1fr 105px 105px',
+                          gridTemplateColumns: '1fr minmax(128px, auto) minmax(128px, auto)',
                           alignItems: 'center',
                           gap: '8px',
                         }}
@@ -1753,7 +1823,7 @@ export default function FinancialPlannerPageView() {
                               transition: 'all 0.2s ease',
                             }}
                           >
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 105px 105px', alignItems: 'center', gap: '8px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr minmax(128px, auto) minmax(128px, auto)', alignItems: 'center', gap: '8px' }}>
                               <div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                   <strong style={{ fontSize: '0.86rem' }}>
@@ -1833,14 +1903,14 @@ export default function FinancialPlannerPageView() {
                         gap: '6px',
                       }}
                     >
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 105px 105px', gap: '8px', alignItems: 'center', fontSize: '0.82rem' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr minmax(128px, auto) minmax(128px, auto)', gap: '8px', alignItems: 'center', fontSize: '0.82rem' }}>
                         <strong>{isEn ? 'Journal Total' : 'Total Jurnal'}</strong>
-                        <strong style={{ textAlign: 'right', color: '#059669' }}>{formatRp(analysis.salary)}</strong>
-                        <strong style={{ textAlign: 'right', color: '#dc2626' }}>{formatRp(analysis.totalOutflow)}</strong>
+                        <strong style={{ textAlign: 'right', color: '#059669', whiteSpace: 'nowrap' }}>{formatRp(analysis.salary)}</strong>
+                        <strong style={{ textAlign: 'right', color: '#dc2626', whiteSpace: 'nowrap' }}>{formatRp(analysis.totalOutflow)}</strong>
                       </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px', borderTop: '1px dashed var(--border)', fontSize: '0.82rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px', borderTop: '1px dashed var(--border)', fontSize: '0.82rem', gap: '10px' }}>
                         <span className="muted">{isEn ? 'Net Cash Balance (Dr - Cr)' : 'Saldo Bersih (Debet − Kredit)'}</span>
-                        <strong style={{ color: analysis.netCashflow >= 0 ? '#059669' : '#dc2626' }}>
+                        <strong style={{ color: analysis.netCashflow >= 0 ? '#059669' : '#dc2626', whiteSpace: 'nowrap' }}>
                           {formatRp(analysis.netCashflow)}
                         </strong>
                       </div>
@@ -1854,7 +1924,19 @@ export default function FinancialPlannerPageView() {
           {/* TANJAKAN GAJI & PENGELUARAN (DULU -> SEKARANG) */}
           {(() => {
             const currentYearNum = new Date().getFullYear();
-            const sortedPast = [...salaryJourney].sort((a, b) => (Number(a.year) || 0) - (Number(b.year) || 0));
+            const sortedPast = [...salaryJourney]
+              .map((st) => ({
+                ...st,
+                salary: Math.max(0, Number(st?.salary) || 0),
+                monthlyExpense: Math.max(0, Number(st?.monthlyExpense ?? st?.expense) || 0),
+              }))
+              .sort((a, b) => (Number(a.year) || 0) - (Number(b.year) || 0));
+            const safeRatioPct = (num, den) => {
+              const n = Number(num);
+              const d = Number(den);
+              if (!Number.isFinite(n) || !Number.isFinite(d) || d <= 0) return 0;
+              return Math.round((n / d) * 100);
+            };
             const currentPlannedExpense = analysis.maxSafeNeeds + analysis.maxSafeInstallment + analysis.maxSafeWants;
             const currentActualExpense = analysis.totalOutflow;
             const currentDisplayExpense = currentActualExpense > 0 ? currentActualExpense : currentPlannedExpense;
@@ -1862,8 +1944,8 @@ export default function FinancialPlannerPageView() {
               id: '__current__',
               year: currentYearNum,
               label: isEn ? 'Current (Now)' : 'Sekarang (Saat Ini)',
-              salary: analysis.salary,
-              monthlyExpense: currentDisplayExpense,
+              salary: Math.max(0, (Number(monthlySalary) || 0) + (Number(sideIncome) || 0)),
+              monthlyExpense: Math.max(0, Number(currentDisplayExpense) || 0),
               isCurrent: true,
               isActualExpense: currentActualExpense > 0,
             };
@@ -1871,17 +1953,15 @@ export default function FinancialPlannerPageView() {
             const maxBarVal = Math.max(1, ...timelineSteps.map((st) => Math.max(Number(st.salary) || 0, Number(st.monthlyExpense) || 0)));
             const firstPast = sortedPast[0] || null;
             const salaryGrowthPct = firstPast && firstPast.salary > 0
-              ? Math.round(((analysis.salary - firstPast.salary) / firstPast.salary) * 100)
+              ? safeRatioPct(currentStep.salary - firstPast.salary, firstPast.salary)
               : null;
-            const salaryMultiple = firstPast && firstPast.salary > 0
-              ? (analysis.salary / firstPast.salary).toFixed(1)
+            const salaryMultiple = firstPast && firstPast.salary > 0 && Number.isFinite(currentStep.salary / firstPast.salary)
+              ? (currentStep.salary / firstPast.salary).toFixed(1)
               : null;
-            const firstExpRatio = firstPast && firstPast.salary > 0
-              ? Math.round((firstPast.monthlyExpense / firstPast.salary) * 100)
-              : null;
-            const nowExpRatio = analysis.salary > 0
-              ? Math.round((currentDisplayExpense / analysis.salary) * 100)
+            const firstExpRatio = firstPast
+              ? safeRatioPct(firstPast.monthlyExpense, firstPast.salary)
               : 0;
+            const nowExpRatio = safeRatioPct(currentStep.monthlyExpense, currentStep.salary);
 
             const handleAddJourneyMilestone = (e) => {
               e.preventDefault();
@@ -2077,10 +2157,12 @@ export default function FinancialPlannerPageView() {
                 {/* Chronological Timeline Bars */}
                 <div style={{ display: 'grid', gap: '10px' }}>
                   {timelineSteps.map((st) => {
-                    const salPct = Math.round(((Number(st.salary) || 0) / maxBarVal) * 100);
-                    const expPct = Math.round(((Number(st.monthlyExpense) || 0) / maxBarVal) * 100);
-                    const expOfSal = st.salary > 0 ? Math.round((st.monthlyExpense / st.salary) * 100) : 0;
-                    const surplus = Math.max(0, (Number(st.salary) || 0) - (Number(st.monthlyExpense) || 0));
+                    const salVal = Math.max(0, Number(st.salary) || 0);
+                    const expVal = Math.max(0, Number(st.monthlyExpense ?? st.expense) || 0);
+                    const salPct = safeRatioPct(salVal, maxBarVal);
+                    const expPct = safeRatioPct(expVal, maxBarVal);
+                    const expOfSal = safeRatioPct(expVal, salVal);
+                    const surplus = Math.max(0, salVal - expVal);
                     return (
                       <div
                         key={st.id}
@@ -2120,7 +2202,18 @@ export default function FinancialPlannerPageView() {
                                 className="icon-btn"
                                 title={isEn ? 'Delete milestone' : 'Hapus histori'}
                                 aria-label="Hapus histori"
-                                onClick={() => setSalaryJourney((prev) => prev.filter((item) => item.id !== st.id))}
+                                onClick={() =>
+                                  setConfirmState({
+                                    title: isEn ? 'Delete Salary Milestone?' : 'Hapus Histori Gaji?',
+                                    message: isEn
+                                      ? `Delete milestone "${st.label} (${st.year})"?`
+                                      : `Apakah Anda yakin ingin menghapus histori "${st.label} (${st.year})"?`,
+                                    onConfirm: () => {
+                                      setSalaryJourney((prev) => prev.filter((item) => item.id !== st.id));
+                                      setConfirmState(null);
+                                    },
+                                  })
+                                }
                                 style={{ width: '28px', height: '28px', padding: 0 }}
                               >
                                 <TrashIcon size={14} />
@@ -2747,7 +2840,18 @@ export default function FinancialPlannerPageView() {
                                 type="button"
                                 className="icon-btn app-icon-btn is-delete"
                                 title={isEn ? 'Remove asset' : 'Hapus aset'}
-                                onClick={() => setAssets((prev) => prev.filter((item) => item.id !== a.id))}
+                                onClick={() =>
+                                  setConfirmState({
+                                    title: isEn ? 'Remove Asset?' : 'Hapus Aset?',
+                                    message: isEn
+                                      ? `Are you sure you want to remove "${a.name || a.symbol}" from your portfolio?`
+                                      : `Apakah Anda yakin ingin menghapus aset "${a.name || a.symbol}" dari portofolio?`,
+                                    onConfirm: () => {
+                                      setAssets((prev) => prev.filter((item) => item.id !== a.id));
+                                      setConfirmState(null);
+                                    },
+                                  })
+                                }
                               >
                                 <TrashIcon size={15} />
                               </button>
@@ -3146,7 +3250,18 @@ export default function FinancialPlannerPageView() {
                                 className="icon-btn"
                                 style={{ width: '24px', height: '24px', padding: 0 }}
                                 aria-label="Hapus barang"
-                                onClick={() => setDreamCustomItems((prev) => prev.filter((x) => x.id !== it.id))}
+                                onClick={() =>
+                                  setConfirmState({
+                                    title: isEn ? 'Delete Target Item?' : 'Hapus Barang Impian?',
+                                    message: isEn
+                                      ? `Are you sure you want to delete "${it.name}"?`
+                                      : `Apakah Anda yakin ingin menghapus "${it.name}" dari daftar target?`,
+                                    onConfirm: () => {
+                                      setDreamCustomItems((prev) => prev.filter((x) => x.id !== it.id));
+                                      setConfirmState(null);
+                                    },
+                                  })
+                                }
                               >
                                 <TrashIcon size={13} />
                               </button>
@@ -3262,6 +3377,15 @@ export default function FinancialPlannerPageView() {
           </div>
         </div>
       )}
+      <ConfirmModal
+        open={Boolean(confirmState)}
+        title={confirmState?.title}
+        message={confirmState?.message}
+        confirmLabel={isEn ? 'Yes, Delete' : 'Ya, Hapus'}
+        cancelLabel={isEn ? 'Cancel' : 'Batal'}
+        onConfirm={confirmState?.onConfirm}
+        onCancel={() => setConfirmState(null)}
+      />
     </div>
   );
 }

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import AppNavigation from '@/components/AppNavigation';
 import CustomSelect from '@/components/CustomSelect';
 import CustomDatePicker from '@/components/CustomDatePicker';
+import ConfirmModal from '@/components/ConfirmModal';
 import LoadingOverlay from '@/components/LoadingOverlay';
 import { TrashIcon } from '@/components/AppIcons';
 import { I18N, getSavedLang } from '@/lib/i18n';
@@ -54,7 +55,10 @@ export default function ItineraryPage() {
   const [editingActualId, setEditingActualId] = useState('');
   const [editingActualName, setEditingActualName] = useState('');
   const [editingActualText, setEditingActualText] = useState('');
-  const [showArchived, setShowArchived] = useState(false);
+  const [activeTab, setActiveTab] = useState('upcoming'); // 'upcoming' | 'past'
+  const [addingDayNum, setAddingDayNum] = useState(null); // null or day number currently adding inline
+  const [extraDaysByPlan, setExtraDaysByPlan] = useState({}); // { [planId]: [3, 4] }
+  const [confirmState, setConfirmState] = useState(null); // { title, message, onConfirm }
 
   useEffect(() => {
     setLang(getSavedLang());
@@ -197,7 +201,11 @@ export default function ItineraryPage() {
     } catch { }
   };
 
-  const activePlan = plans.find((p) => p.id === activeId) || plans[0];
+  const upcomingPlans = plans.filter((p) => !isItineraryExpired(p));
+  const pastPlans = plans.filter((p) => isItineraryExpired(p));
+  const currentTabPlans = activeTab === 'past' ? pastPlans : upcomingPlans;
+  const isReadOnly = activeTab === 'past';
+  const activePlan = currentTabPlans.find((p) => p.id === activeId) || currentTabPlans[0] || null;
 
   const handleNewPlan = () => {
     const nextPlan = {
@@ -208,23 +216,42 @@ export default function ItineraryPage() {
     };
     const next = [...plans, nextPlan];
     persistPlans(next);
+    setActiveTab('upcoming');
     setActiveId(nextPlan.id);
   };
 
   const handleDeletePlan = () => {
     if (!activePlan) return;
-    if (plans.length <= 1) {
-      persistPlans([{ ...activePlan, items: [] }]);
-      return;
-    }
-    const next = plans.filter((p) => p.id !== activePlan.id);
-    persistPlans(next);
-    setActiveId(next[0].id);
+    setConfirmState({
+      title: lang === 'en' ? 'Delete Itinerary?' : 'Hapus Rencana Perjalanan?',
+      message: lang === 'en'
+        ? `Are you sure you want to delete "${activePlan.title || 'this plan'}" and all its agenda items?`
+        : `Apakah Anda yakin ingin menghapus "${activePlan.title || 'rencana ini'}" beserta seluruh agendanya?`,
+      onConfirm: () => {
+        const next = plans.filter((p) => p.id !== activePlan.id);
+        persistPlans(next);
+        const remainingInTab = next.filter((p) => (activeTab === 'past' ? isItineraryExpired(p) : !isItineraryExpired(p)));
+        setActiveId(remainingInTab[0]?.id || '');
+        setConfirmState(null);
+      },
+    });
   };
 
   const updateActivePlan = (patch) => {
     if (!activePlan) return;
     persistPlans(plans.map((p) => (p.id === activePlan.id ? { ...p, ...patch } : p)));
+  };
+
+  const getNextSuggestedTime = (dayItems = []) => {
+    const times = (Array.isArray(dayItems) ? dayItems : [])
+      .map((x) => String(x?.time || '').trim())
+      .filter((t) => /^\d{2}:\d{2}$/.test(t))
+      .sort();
+    if (times.length === 0) return '09:00';
+    const last = times[times.length - 1];
+    const [h, m] = last.split(':').map((n) => parseInt(n, 10) || 0);
+    if (h >= 23) return '23:59';
+    return `${String(h + 1).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   };
 
   const handleAddAgenda = (e) => {
@@ -242,11 +269,22 @@ export default function ItineraryPage() {
     updateActivePlan({ items: [...(activePlan.items || []), newItem] });
     setActivity('');
     setCostText('');
+    setAddingDayNum(null);
   };
 
   const handleDeleteItem = (itemId) => {
     if (!activePlan) return;
-    updateActivePlan({ items: (activePlan.items || []).filter((i) => i.id !== itemId) });
+    const targetItem = (activePlan.items || []).find((i) => i.id === itemId);
+    setConfirmState({
+      title: lang === 'en' ? 'Delete Agenda Item?' : 'Hapus Agenda?',
+      message: lang === 'en'
+        ? `Are you sure you want to delete "${targetItem?.activity || 'this agenda'}"?`
+        : `Apakah Anda yakin ingin menghapus agenda "${targetItem?.activity || 'ini'}"?`,
+      onConfirm: () => {
+        updateActivePlan({ items: (activePlan.items || []).filter((i) => i.id !== itemId) });
+        setConfirmState(null);
+      },
+    });
   };
 
   const handleConfirmMatch = (itemId) => {
@@ -357,59 +395,122 @@ export default function ItineraryPage() {
           <span className="auth-badge">{t.itinBadge}</span>
           <h2>{t.itinHeading}</h2>
         </div>
-        <Link href={isDemoSession() ? '/demo' : '/'} className="btn btn-secondary route-back-desktop-only">{t.backDashboard}</Link>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <div style={{ minWidth: '185px' }}>
+            <CustomSelect
+              value={activeTab}
+              onChange={(val) => {
+                setActiveTab(val);
+                setSelectedDay('all');
+                setEditingActualId('');
+                setAddingDayNum(null);
+                const list = val === 'past' ? pastPlans : upcomingPlans;
+                if (list[0]) setActiveId(list[0].id);
+              }}
+              ariaLabel={lang === 'en' ? 'Itinerary Filter' : 'Filter Rencana Perjalanan'}
+              options={[
+                { value: 'upcoming', label: `🗓️ ${t.itinTabUpcoming || 'Upcoming'} (${upcomingPlans.length})` },
+                { value: 'past', label: `📁 ${t.itinTabPast || 'Past'} (${pastPlans.length})` },
+              ]}
+            />
+          </div>
+          <button type="button" className="btn btn-primary" onClick={handleNewPlan}>{t.itinNewPlan}</button>
+        </div>
       </div>
 
-      <div className="route-grid-2col">
-        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {(() => {
-            const activePlansList = plans.filter((p) => !isItineraryExpired(p));
-            const expiredCount = plans.length - activePlansList.length;
-            const dropdownPlans = showArchived ? plans : (activePlansList.length > 0 ? activePlansList : []);
-            const currentValue = dropdownPlans.some((p) => p.id === activeId) ? activeId : (dropdownPlans[0]?.id || '');
-            return (
-              <>
-                <div className="itinerary-plan-bar">
-                  <CustomSelect
-                    value={currentValue}
-                    onChange={(val) => setActiveId(val)}
-                    ariaLabel="Pilih Rencana"
-                    options={
-                      dropdownPlans.length > 0
-                        ? dropdownPlans.map((p) => ({
-                          value: p.id,
-                          label: `${p.title || 'Plan'}${isItineraryExpired(p) ? (lang === 'en' ? ' (Past)' : ' (Selesai)') : ''}`,
-                        }))
-                        : [{ value: '', label: lang === 'en' ? '— No active upcoming trips —' : '— Tidak ada rencana aktif —' }]
-                    }
-                  />
-                  <button type="button" className="btn btn-secondary" onClick={handleNewPlan}>{t.itinNewPlan}</button>
-                  <button type="button" className="btn btn-danger-outline" onClick={handleDeletePlan}>{t.itinDelete}</button>
-                </div>
-                {expiredCount > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.76rem', gap: '8px' }}>
-                    <span className="muted">
-                      {lang === 'en'
-                        ? `${expiredCount} past trip(s) hidden automatically.`
-                        : `${expiredCount} perjalanan yang sudah lewat disembunyikan otomatis.`}
-                    </span>
-                    <button
-                      type="button"
-                      className="link-btn"
-                      style={{ fontSize: '0.76rem' }}
-                      onClick={() => setShowArchived((v) => !v)}
-                    >
-                      {showArchived
-                        ? (lang === 'en' ? 'Hide past trips' : 'Sembunyikan riwayat')
-                        : (lang === 'en' ? `Show past (${expiredCount})` : `Lihat riwayat (${expiredCount})`)}
-                    </button>
-                  </div>
-                )}
-              </>
-            );
-          })()}
+      {!activePlan ? (
+        <section className="card" style={{ textAlign: 'center', padding: '28px 18px' }}>
+          <p className="muted" style={{ margin: '0 0 12px', fontSize: '0.88rem' }}>
+            {isReadOnly ? (t.itinEmptyPast || 'No past trips yet.') : (t.itinEmptyUpcoming || 'No upcoming trips planned yet.')}
+          </p>
+          {!isReadOnly && (
+            <button type="button" className="btn btn-primary" onClick={handleNewPlan}>
+              {t.itinNewPlan}
+            </button>
+          )}
+        </section>
+      ) : (
+      <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div className="itinerary-plan-bar" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap' }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <CustomSelect
+                value={activePlan.id}
+                onChange={(val) => { setActiveId(val); setSelectedDay('all'); setEditingActualId(''); setAddingDayNum(null); }}
+                ariaLabel="Pilih Rencana"
+                options={currentTabPlans.map((p) => ({
+                  value: p.id,
+                  label: p.title || 'Plan',
+                }))}
+              />
+            </div>
+            {!isReadOnly && (
+              <button
+                type="button"
+                className="btn btn-danger-outline"
+                onClick={handleDeletePlan}
+                title={t.itinDelete || 'Hapus Rencana'}
+                aria-label={t.itinDelete || 'Hapus Rencana'}
+                style={{
+                  width: '40px',
+                  height: '40px',
+                  padding: 0,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  color: '#dc2626',
+                  borderColor: 'rgba(220, 38, 38, 0.35)',
+                  background: 'rgba(239, 68, 68, 0.08)',
+                }}
+              >
+                <TrashIcon size={17} />
+              </button>
+            )}
+          </div>
 
-          <div className="form-grid">
+          {isReadOnly && (
+            <div
+              role="note"
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '8px',
+                padding: '9px 12px',
+                borderRadius: '10px',
+                background: '#fffbeb',
+                border: '1px solid #fcd34d',
+                color: '#92400e',
+                fontSize: '0.8rem',
+                lineHeight: 1.45,
+              }}
+            >
+              <span aria-hidden="true">🔒</span>
+              <span>{t.itinPastReadOnly}</span>
+            </div>
+          )}
+
+          {!isReadOnly && pastPlans.length > 0 && (
+            <div
+              role="note"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '8px 12px',
+                borderRadius: '10px',
+                background: '#fffbeb',
+                border: '1px solid #fcd34d',
+                color: '#92400e',
+                fontSize: '0.78rem',
+                lineHeight: 1.4,
+              }}
+            >
+              <span aria-hidden="true">⚠️</span>
+              <span><strong>{pastPlans.length}</strong> {t.itinExpiredNotice}</span>
+            </div>
+          )}
+
+          <div className="form-grid" style={isReadOnly ? { pointerEvents: 'none', opacity: 0.78 } : undefined}>
             <div className="field" style={{ gridColumn: '1 / -1' }}>
               <label>{t.itinNameLbl}</label>
               <input
@@ -560,95 +661,122 @@ export default function ItineraryPage() {
             )}
           </div>
 
-          <form className="itinerary-add-form" onSubmit={handleAddAgenda}>
-            <h4>{t.itinAddHeading}</h4>
-            <div className="itinerary-add-grid">
-              <div className="field">
-                <label>{t.itinDayLbl}</label>
-                <input type="number" min="1" max="30" value={day} onChange={(e) => setDay(e.target.value)} required />
-              </div>
-              <div className="field">
-                <label>{t.itinTimeLbl}</label>
-                <input type="time" value={time} onChange={(e) => setTime(e.target.value)} required />
-              </div>
-              <div className="field itin-activity-col">
-                <label>{t.itinActivityLbl}</label>
-                <input type="text" value={activity} onChange={(e) => setActivity(e.target.value)} placeholder="e.g. Train Ticket, Hotel, Lunch..." required />
-              </div>
-              <div className="field itin-cost-col">
-                <label>{t.itinCostLbl} ({planCurrency})</label>
-                <div className="currency-input">
-                  <span className="currency-prefix">{curMeta.symbol.trim()}</span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={costText}
-                    onChange={(e) => {
-                      const num = Math.max(0, parseInt(e.target.value.replace(/[^\d]/g, ''), 10) || 0);
-                      setCostText(num > 0 ? num.toLocaleString(curMeta.locale) : '');
-                    }}
-                    placeholder="0"
-                  />
-                </div>
-              </div>
-              <div className="field" style={{ gridColumn: '1 / -1' }}>
-                <label>{lang === 'en' ? 'Payment Split Mode' : 'Tipe Pembayaran Agenda'}</label>
-                <CustomSelect
-                  value={payMode}
-                  onChange={(val) => setPayMode(val)}
-                  options={[
-                    { value: 'personal', label: `👤 ${lang === 'en' ? 'Personal (Pay Yourself)' : 'Bayar Sendiri'}` },
-                    { value: 'split', label: `👥 ${lang === 'en' ? 'Split Bill with Group' : 'Split Bill (Patungan Grup)'}` },
-                  ]}
-                />
-              </div>
-            </div>
-            <button type="submit" className="btn btn-primary btn-full">{t.itinAddBtn}</button>
-          </form>
-        </section>
-
-        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ borderTop: '1px solid var(--border)', paddingTop: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div className="card-header" style={{ marginBottom: 0 }}>
             <h3>{t.itinTimelineHeading}</h3>
-            <span className="muted" style={{ fontSize: '0.8rem' }}>{(activePlan?.items || []).length} items</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span className="muted" style={{ fontSize: '0.8rem' }}>{(activePlan?.items || []).length} items</span>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '4px 10px', fontSize: '0.76rem' }}
+                  onClick={() => {
+                    const existingExtra = extraDaysByPlan[activePlan.id] || [];
+                    const allDayNums = [...sortedDays, ...existingExtra];
+                    const nextDay = allDayNums.length > 0 ? Math.max(...allDayNums) + 1 : 1;
+                    setExtraDaysByPlan((prev) => ({
+                      ...prev,
+                      [activePlan.id]: Array.from(new Set([...(prev[activePlan.id] || []), nextDay])),
+                    }));
+                    setDay(nextDay);
+                    setAddingDayNum(nextDay);
+                    setSelectedDay('all');
+                  }}
+                >
+                  + {lang === 'en' ? 'Add Day' : 'Tambah Hari'}
+                </button>
+              )}
+            </div>
           </div>
 
-          {sortedDays.length === 0 ? (
-            <div className="itinerary-empty">{t.itinEmpty}</div>
-          ) : (
-            <>
-              {sortedDays.length > 1 && (
-                <div className="dash-itin-day-tabs" role="tablist">
-                  <button
-                    type="button"
-                    className={`dash-itin-day-tab${selectedDay === 'all' ? ' active' : ''}`}
-                    onClick={() => setSelectedDay('all')}
-                  >
-                    {lang === 'en' ? 'All Days' : 'Semua Hari'}
-                  </button>
-                  {sortedDays.map((dNum) => (
+          {(() => {
+            const extraForPlan = extraDaysByPlan[activePlan.id] || [];
+            const displayDays = Array.from(new Set([...sortedDays, ...extraForPlan])).sort((a, b) => a - b);
+            if (displayDays.length === 0) {
+              return (
+                <div className="itinerary-empty" style={{ display: 'grid', gap: '10px', justifyItems: 'center' }}>
+                  <span>{t.itinEmpty}</span>
+                  {!isReadOnly && (
                     <button
-                      key={dNum}
                       type="button"
-                      className={`dash-itin-day-tab${selectedDay === dNum ? ' active' : ''}`}
-                      onClick={() => setSelectedDay(dNum)}
+                      className="btn btn-primary"
+                      style={{ fontSize: '0.8rem', padding: '7px 14px' }}
+                      onClick={() => {
+                        setExtraDaysByPlan((prev) => ({ ...prev, [activePlan.id]: [1] }));
+                        setDay(1);
+                        setAddingDayNum(1);
+                      }}
                     >
-                      {lang === 'en' ? `Day ${dNum}` : `Hari ${dNum}`}
+                      + {lang === 'en' ? 'Add Day 1 Agenda' : 'Tambah Agenda Hari 1'}
                     </button>
-                  ))}
+                  )}
                 </div>
-              )}
+              );
+            }
+            return (
+            <>
+              <div className="dash-itin-day-tabs" role="tablist">
+                <button
+                  type="button"
+                  className={`dash-itin-day-tab${selectedDay === 'all' ? ' active' : ''}`}
+                  onClick={() => setSelectedDay('all')}
+                >
+                  {lang === 'en' ? 'All Days' : 'Semua Hari'}
+                </button>
+                {displayDays.map((dNum) => (
+                  <button
+                    key={dNum}
+                    type="button"
+                    className={`dash-itin-day-tab${selectedDay === dNum ? ' active' : ''}`}
+                    onClick={() => setSelectedDay(dNum)}
+                  >
+                    {lang === 'en' ? `Day ${dNum}` : `Hari ${dNum}`}
+                  </button>
+                ))}
+              </div>
               <div className="itinerary-timeline">
-                {(selectedDay === 'all' ? sortedDays : sortedDays.filter((d) => d === selectedDay)).map((dNum) => {
-                  const items = dayMap.get(dNum).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+                {(selectedDay === 'all' ? displayDays : displayDays.filter((d) => d === selectedDay)).map((dNum) => {
+                  const items = (dayMap.get(dNum) || []).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
                   const sub = items.reduce((s, it) => s + (Number(it.cost) || 0), 0);
+                  const isAddingThisDay = !isReadOnly && addingDayNum === dNum;
                   return (
                     <div key={dNum} className="itin-day-group">
                       <div className="itin-day-header">
-                        <span className="itin-day-pill">Hari {dNum}</span>
-                        <span className="itin-day-subtotal">Subtotal: <strong>{fmtMoney(sub)}</strong></span>
+                        <span className="itin-day-pill">{lang === 'en' ? `Day ${dNum}` : `Hari ${dNum}`}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span className="itin-day-subtotal">Subtotal: <strong>{fmtMoney(sub)}</strong></span>
+                          {!isReadOnly && (
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              style={{ padding: '3px 9px', fontSize: '0.76rem', borderRadius: '8px', lineHeight: 1.2 }}
+                              title={lang === 'en' ? `Add agenda to Day ${dNum}` : `Tambah agenda ke Hari ${dNum}`}
+                              onClick={() => {
+                                if (addingDayNum === dNum) {
+                                  setAddingDayNum(null);
+                                } else {
+                                  setDay(dNum);
+                                  setTime(getNextSuggestedTime(items));
+                                  setActivity('');
+                                  setCostText('');
+                                  setPayMode('personal');
+                                  setAddingDayNum(dNum);
+                                }
+                              }}
+                            >
+                              {isAddingThisDay ? '×' : '+'}
+                            </button>
+                          )}
+                        </div>
                       </div>
+
                       <div className="itin-day-rows">
+                        {items.length === 0 && !isAddingThisDay && (
+                          <p className="muted" style={{ fontSize: '0.78rem', margin: '4px 0' }}>
+                            {lang === 'en' ? 'No agenda yet. Click "+" above to add.' : 'Belum ada agenda. Klik tombol "+" di kanan atas untuk menambah.'}
+                          </p>
+                        )}
                         {items.map((it) => {
                           const isEditing = editingActualId === it.id;
                           const matchedBills = [...linkedOutstandingTxs, ...linkedTxs].filter((tx) => {
@@ -696,11 +824,13 @@ export default function ItineraryPage() {
                                       )}
                                     </div>
                                   </div>
+                                  {!isReadOnly && (
                                   <button type="button" className="btn-del-itin-item app-icon-btn is-delete" onClick={() => handleDeleteItem(it.id)} title="Hapus agenda">
                                     <TrashIcon size={15} />
                                   </button>
+                                  )}
                                 </div>
-                                {isEditing ? (
+                                {!isReadOnly && (isEditing ? (
                                   <div className="itin-actual-edit-row" style={{ flexWrap: 'wrap' }}>
                                     <input
                                       type="text"
@@ -750,18 +880,119 @@ export default function ItineraryPage() {
                                       ✎ {lang === 'en' ? 'Edit Actual' : 'Ubah Aktual'}
                                     </button>
                                   </div>
-                                )}
+                                ))}
                               </div>
                             </div>
                           );
                         })}
+
+                        {/* Inline Add Row di paling bawah hari ini — tampil menyatu seperti item agenda */}
+                        {isAddingThisDay && (
+                          <form
+                            className="itin-row"
+                            onSubmit={(e) => {
+                              setDay(dNum);
+                              handleAddAgenda(e);
+                            }}
+                          >
+                            <div className="itin-time-col" style={{ minWidth: '112px' }}>
+                              <input
+                                type="time"
+                                value={time}
+                                onChange={(e) => setTime(e.target.value)}
+                                required
+                                aria-label={t.itinTimeLbl}
+                                style={{
+                                  width: '100px',
+                                  padding: '4px 6px',
+                                  fontSize: '0.78rem',
+                                  fontWeight: 700,
+                                  borderRadius: '8px',
+                                  border: '1px solid var(--primary)',
+                                  background: 'var(--surface)',
+                                  color: 'var(--primary)',
+                                }}
+                              />
+                              <span className="itin-dot" aria-hidden="true" style={{ background: 'var(--primary)' }} />
+                            </div>
+                            <div
+                              className="itin-card"
+                              style={{
+                                flexDirection: 'column',
+                                alignItems: 'stretch',
+                                gap: '8px',
+                                borderColor: 'rgba(13, 148, 136, 0.45)',
+                                background: 'rgba(13, 148, 136, 0.04)',
+                              }}
+                            >
+                              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                                <input
+                                  type="text"
+                                  value={activity}
+                                  onChange={(e) => setActivity(e.target.value)}
+                                  placeholder={lang === 'en' ? 'Activity / place name...' : 'Nama aktivitas / lokasi...'}
+                                  required
+                                  autoFocus
+                                  style={{
+                                    flex: '1 1 180px',
+                                    padding: '7px 10px',
+                                    fontSize: '0.86rem',
+                                    fontWeight: 600,
+                                    borderRadius: '9px',
+                                    border: '1px solid var(--border)',
+                                    background: 'var(--surface)',
+                                  }}
+                                />
+                                <div style={{ minWidth: '160px' }}>
+                                  <CustomSelect
+                                    value={payMode}
+                                    onChange={(val) => setPayMode(val)}
+                                    ariaLabel={lang === 'en' ? 'Payment Mode' : 'Tipe Pembayaran'}
+                                    options={[
+                                      { value: 'personal', label: `👤 ${lang === 'en' ? 'Personal' : 'Bayar Sendiri'}` },
+                                      { value: 'split', label: '👥 Split Bill' },
+                                    ]}
+                                  />
+                                </div>
+                              </div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                  <span className="muted" style={{ fontSize: '0.78rem', fontWeight: 600 }}>Plan:</span>
+                                  <div className="currency-input" style={{ width: '150px' }}>
+                                    <span className="currency-prefix">{curMeta.symbol.trim()}</span>
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      value={costText}
+                                      onChange={(e) => {
+                                        const num = Math.max(0, parseInt(e.target.value.replace(/[^\d]/g, ''), 10) || 0);
+                                        setCostText(num > 0 ? num.toLocaleString(curMeta.locale) : '');
+                                      }}
+                                      placeholder="0"
+                                      style={{ padding: '5px 8px 5px 28px', fontSize: '0.82rem' }}
+                                    />
+                                  </div>
+                                </div>
+                                <div style={{ display: 'flex', gap: '6px' }}>
+                                  <button type="button" className="btn btn-ghost" style={{ padding: '5px 10px', fontSize: '0.76rem' }} onClick={() => setAddingDayNum(null)}>
+                                    {lang === 'en' ? 'Cancel' : 'Batal'}
+                                  </button>
+                                  <button type="submit" className="btn btn-primary" style={{ padding: '5px 12px', fontSize: '0.76rem' }}>
+                                    ✓ {lang === 'en' ? 'Save' : 'Simpan'}
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </form>
+                        )}
                       </div>
                     </div>
                   );
                 })}
               </div>
             </>
-          )}
+            );
+          })()}
 
           {linkedOutstandingTxs.length > 0 && (
             <div className="itinerary-linked-txs" style={{ borderColor: 'rgba(245, 158, 11, 0.45)', background: 'rgba(245, 158, 11, 0.06)' }}>
@@ -809,8 +1040,18 @@ export default function ItineraryPage() {
               </ul>
             </div>
           )}
+          </div>
         </section>
-      </div>
+      )}
+      <ConfirmModal
+        open={Boolean(confirmState)}
+        title={confirmState?.title}
+        message={confirmState?.message}
+        confirmLabel={lang === 'en' ? 'Yes, Delete' : 'Ya, Hapus'}
+        cancelLabel={lang === 'en' ? 'Cancel' : 'Batal'}
+        onConfirm={confirmState?.onConfirm}
+        onCancel={() => setConfirmState(null)}
+      />
       <LoadingOverlay
         visible={isLoading}
         text={t.navLoading || 'Memuat…'}

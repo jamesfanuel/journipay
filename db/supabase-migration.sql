@@ -116,3 +116,70 @@ ALTER TABLE public.installments ADD COLUMN IF NOT EXISTS fixed_months INTEGER DE
 ALTER TABLE public.installments ADD COLUMN IF NOT EXISTS fixed_rate_pct NUMERIC(5,2) DEFAULT 0;
 ALTER TABLE public.installments ADD COLUMN IF NOT EXISTS floating_rate_pct NUMERIC(5,2) DEFAULT 0;
 ALTER TABLE public.installments ADD COLUMN IF NOT EXISTS floating_monthly_amount BIGINT DEFAULT 0;
+ALTER TABLE public.installments ADD COLUMN IF NOT EXISTS interest_type TEXT DEFAULT 'annuity';
+ALTER TABLE public.installments ADD COLUMN IF NOT EXISTS paid_timestamps JSONB DEFAULT '{}'::jsonb;
+ALTER TABLE public.installments ADD COLUMN IF NOT EXISTS is_closed BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.installments ADD COLUMN IF NOT EXISTS closed_at TEXT DEFAULT '';
+ALTER TABLE public.installments ADD COLUMN IF NOT EXISTS close_reason TEXT DEFAULT '';
+
+-- ---------------------------------------------------------------------------
+-- 5. VERSION HISTORY (Reset ID mulai dari 1, isi ulang mulai dari v1.1)
+-- Catatan: API membaca dengan order=id.desc sehingga versi terlama (v1.1)
+-- di-insert lebih dulu (id = 1) dan versi terbaru di-insert paling akhir.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.version_history (
+  id SERIAL PRIMARY KEY,
+  version VARCHAR(32) UNIQUE NOT NULL,
+  title VARCHAR(255) NOT NULL,
+  items JSONB NOT NULL DEFAULT '[]'::jsonb,
+  released_at VARCHAR(19) NOT NULL DEFAULT to_char(NOW() AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD HH24:MI:SS')
+);
+
+GRANT ALL ON TABLE public.version_history TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE public.version_history_id_seq TO service_role;
+
+TRUNCATE TABLE public.version_history RESTART IDENTITY;
+
+INSERT INTO public.version_history (version, title, items)
+VALUES
+  (
+    'v1.1',
+    'Scan Struk Hybrid AI, Multi-Scan, Reimburse & Split Bill',
+    '[
+      {"title": "Foto Struk AI & Multi-Scan (Maks. 5 Struk)", "details": ["Ekstraksi otomatis nama toko, tanggal, kategori, item, qty, dan total Rupiah via Gemini Vision AI dengan cadangan OCR Lokal.", "Pilih hingga 5 foto struk sekaligus untuk dipindai beruntun dalam satu alur."]},
+      {"title": "Reimbursement Tracker & Split Bill Grup", "details": ["Tandai struk klaim kantor (Belum Diklaim / Sudah Diklaim) dan pantau total dana siap klaim di tab Klaim Dana.", "Buat grup eksklusif, tag teman (@username), dan catat patungan dengan status pelunasan."]},
+      {"title": "Sinkronisasi Google Sheets & Keamanan Akun", "details": ["Sinkronisasi transaksi ke Google Sheets pribadi, enkripsi AES-256-GCM, autentikasi OTP email, serta auto-lock idle 15 menit."]}
+    ]'::jsonb
+  ),
+  (
+    'v1.2',
+    'JourniPay Rebrand, Navigasi Icon Rail & Top Merchants Interaktif',
+    '[
+      {"title": "Tampilan Baru JourniPay & Hover Icon Rail", "details": ["Navigasi sidebar kiri bergaya icon rail penuh yang melebar otomatis saat hover, lengkap dengan dropdown profil dan badge Member ID.", "Dukungan 6 bahasa (ID, EN, JP, ES, ZH, KO) dan tombol Settings cepat di mobile bottom bar."]},
+      {"title": "Top Merchants & Riwayat Struk Sticky", "details": ["Tiga kartu KPI interaktif dengan animasi hover, peringkat Emas/Perak/Perunggu (#1-#3), serta sortir naik/turun dua arah.", "Paginasi Riwayat Struk kini sticky (selalu 5 baris konsisten) dan anggaran bulanan tersimpan terpisah per tahun."]}
+    ]'::jsonb
+  ),
+  (
+    'v1.3',
+    'Rencana Perjalanan (Itinerary) & Jalur Keuangan Historis',
+    '[
+      {"title": "Rencana Perjalanan Upcoming / Past & Multi-Mata Uang", "details": ["Filter daftar perjalanan Mendatang & Riwayat (read-only), tambah agenda inline langsung di bawah timeline, serta hubungkan struk ke itinerary langsung dari bagian atas form struk."]},
+      {"title": "Jalur Keuangan, Riwayat Gaji & Aset Live", "details": ["Filter Tahun & Bulan terpisah, perhitungan pemasukan historis otomatis dari Riwayat Gaji per tahun, serta kalkulasi aset emas & properti dengan pelindung anti-NaN."]}
+    ]'::jsonb
+  ),
+  (
+    'v1.4',
+    'Catatan Cicilan (Anuitas & Flat) & Dompet Digital Carry-Over',
+    '[
+      {"title": "Catatan Cicilan KPR & Leasing Profesional", "details": ["Form 3 langkah dengan kalkulasi bunga Anuitas Bank (Fixed + Floating) maupun Flat Leasing, lengkap dengan rincian Pokok vs Bunga.", "Checklist cicilan anti-lompat dengan deteksi tunggakan akumulasi, kunci perubahan 1 bulan, serta fitur Tutup Cicilan 2 langkah dengan catatan pelunasan."]},
+      {"title": "Dompet Digital, Sisa Gaji Otomatis & Carry-Over Bulanan", "details": ["Filter Bulan & Tahun global di bagian atas, modal Buat Dompet, sisa gaji bersih yang otomatis dikurangi cicilan & pengeluaran berjalan.", "Saldo sisa dompet otomatis terbawa sebagai dana awal (carry-over) ketika berganti bulan, lengkap dengan riwayat isi & pemakaian per bulan."]}
+    ]'::jsonb
+  ),
+  (
+    'v1.5',
+    'PayRekap Tahunan (Story Mode) & Konfirmasi Aksi Aman',
+    '[
+      {"title": "PayRekap Tahunan Bergaya Instagram Story", "details": ["Muncul otomatis setiap 30-31 Desember (dan bisa dibuka kapan saja dari menu profil) dengan 8 slide interaktif yang bisa jalan sendiri atau diklik kanan/kiri.", "Menampilkan rangkuman total pengeluaran, kategori & merchant favorit, jejak perjalanan beserta durasi & nominal, rekap Dompet Digital, hingga jumlah cicilan yang lunas dan total dana cicilan sepanjang waktu."]},
+      {"title": "Modal Konfirmasi Seragam & Mode Dev Dummy", "details": ["Seluruh aksi hapus data di Itinerary, Dompet Digital, Jalur Keuangan, dan Logout kini dilindungi modal konfirmasi modern tanpa popup browser bawaan."]}
+    ]'::jsonb
+  );

@@ -9,6 +9,7 @@ import ItineraryPreviewCard from '@/components/ItineraryPreviewCard';
 import WalletsPreviewCard from '@/components/WalletsPreviewCard';
 import FinancialClimbPreviewCard from '@/components/FinancialClimbPreviewCard';
 import LoadingOverlay from '@/components/LoadingOverlay';
+import PayRekapStoryModal from '@/components/PayRekapStoryModal';
 import PasswordInput from '@/components/PasswordInput';
 import CustomDatePicker from '@/components/CustomDatePicker';
 import CustomSelect from '@/components/CustomSelect';
@@ -21,12 +22,25 @@ export default function DashboardPage() {
   const [authReady, setAuthReady] = useState(false);
   const [accountBirthDate, setAccountBirthDate] = useState('');
   const [accountGender, setAccountGender] = useState('');
+  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
+  const [mobileUser, setMobileUser] = useState({ id: null, username: 'Akun', email: '', initial: 'A' });
 
   useEffect(() => {
     try {
       const raw = localStorage.getItem('catatstruk_auth_v1');
       const auth = raw ? JSON.parse(raw) : null;
       const uname = auth?.user?.username || (isDemoSession() ? 'demo_guest' : 'guest');
+      if (auth?.user) {
+        const displayName = auth.user.username || 'Akun';
+        setMobileUser({
+          id: auth.user.id || null,
+          username: displayName,
+          email: auth.user.email || '',
+          initial: String(displayName).charAt(0).toUpperCase() || 'A',
+        });
+      } else if (isDemoSession()) {
+        setMobileUser({ id: null, username: 'Demo Guest', email: 'demo@journipay.app', initial: 'D' });
+      }
       const finRaw = localStorage.getItem(`catatstruk_finplan_v1_${uname}`);
       const fin = finRaw ? JSON.parse(finRaw) : null;
       if (fin?.birthDate) setAccountBirthDate(fin.birthDate);
@@ -130,7 +144,14 @@ export default function DashboardPage() {
             <circle cx="12" cy="13" r="3" />
           </svg>
         </button>
-        <button type="button" id="nav-account" className="bottom-nav-btn">
+        <button
+          type="button"
+          id="nav-account"
+          className={`bottom-nav-btn${mobileSettingsOpen ? ' active' : ''}`}
+          aria-expanded={mobileSettingsOpen}
+          aria-haspopup="menu"
+          onClick={() => setMobileSettingsOpen((prev) => !prev)}
+        >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="12" cy="12" r="3" />
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
@@ -138,6 +159,82 @@ export default function DashboardPage() {
           <span id="nav-settings-label">Settings</span>
         </button>
       </nav>
+
+      {/* Mobile Settings Popover (Konsep sama seperti hover profil di web) */}
+      {mobileSettingsOpen && (
+        <>
+          <div
+            className="mobile-settings-backdrop"
+            onClick={() => setMobileSettingsOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="mobile-settings-popover" role="menu" aria-label="Menu Pengaturan Mobile">
+            <div className="profile-hover-panel">
+              <div className="profile-hover-head">
+                <span className="profile-hover-avatar">{mobileUser.initial}</span>
+                <div className="profile-hover-meta">
+                  <div className="profile-hover-name-row">
+                    <strong>{mobileUser.username}</strong>
+                    {mobileUser.id ? (
+                      <span className="profile-hover-member-badge">#{mobileUser.id}</span>
+                    ) : null}
+                  </div>
+                  {mobileUser.email && <small>{mobileUser.email}</small>}
+                </div>
+              </div>
+
+              <div className="profile-hover-list">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="profile-hover-item"
+                  onClick={() => {
+                    setMobileSettingsOpen(false);
+                    document.getElementById('btn-friends-trigger')?.click();
+                  }}
+                >
+                  <span>👥</span>
+                  <span className="profile-hover-item-text">Grup &amp; Teman</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="profile-hover-item"
+                  onClick={() => {
+                    setMobileSettingsOpen(false);
+                    window.dispatchEvent(new CustomEvent('catatstruk-open-settings'));
+                  }}
+                >
+                  <span>⚙️</span>
+                  <span className="profile-hover-item-text">Pengaturan Akun</span>
+                </button>
+
+                <div className="profile-hover-divider" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="profile-hover-item is-danger"
+                  onClick={() => {
+                    setMobileSettingsOpen(false);
+                    const logoutBtn = document.getElementById('btn-logout-account');
+                    if (logoutBtn) {
+                      logoutBtn.click();
+                    } else {
+                      localStorage.removeItem('catatstruk_auth_v1');
+                      window.location.replace('/login');
+                    }
+                  }}
+                >
+                  <span>🚪</span>
+                  <span className="profile-hover-item-text">Keluar</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
 
       <div id="scan-overlay" className="overlay hidden" role="status" aria-live="polite">
         <div className="scan-loader-card">
@@ -184,6 +281,68 @@ export default function DashboardPage() {
               </div>
 
               <div className="form-grid">
+                {/* STEP 0: Pilih apakah transaksi ini bagian dari Itinerary */}
+                <div className="field full reimburse-field-card" id="form-itinerary-top-card">
+                  <label className="reimburse-toggle-row" htmlFor="form-is-itinerary">
+                    <div>
+                      <strong>🗓️ Bagian dari Itinerary Perjalanan?</strong>
+                      <small className="muted" style={{ display: 'block' }}>
+                        Centang untuk pilih rencana perjalanan &amp; item agenda (otomatis mendeteksi hari ini) atau buat baru langsung.
+                      </small>
+                    </div>
+                    <input type="checkbox" id="form-is-itinerary" />
+                  </label>
+
+                  <div id="form-itinerary-panel" className="hidden" style={{ display: 'grid', gap: '10px', marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed var(--border)' }}>
+                    <div className="field" style={{ margin: 0 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                        <label htmlFor="form-itinerary-id" style={{ margin: 0 }}>Pilih Itinerary</label>
+                        <button type="button" id="btn-quick-new-itin" className="btn btn-secondary" style={{ padding: '4px 10px', fontSize: '0.74rem' }}>
+                          + Itinerary Baru
+                        </button>
+                      </div>
+                      <select id="form-itinerary-id">
+                        <option value="">— Pilih Rencana Itinerary —</option>
+                      </select>
+                    </div>
+
+                    <div id="quick-new-itin-box" className="hidden" style={{ padding: '10px', borderRadius: '10px', background: 'var(--surface)', border: '1px solid var(--border)', display: 'grid', gap: '8px' }}>
+                      <strong style={{ fontSize: '0.78rem' }}>➕ Buat Itinerary Baru Langsung</strong>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        <input type="text" id="quick-itin-title" placeholder="Nama trip (cth: Trip Bandung)" style={{ flex: '1 1 160px' }} />
+                        <input type="date" id="quick-itin-start" style={{ flex: '0 0 145px' }} />
+                        <button type="button" id="btn-save-quick-itin" className="btn btn-primary" style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
+                          Buat &amp; Pilih
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="field" style={{ margin: 0 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                        <label htmlFor="form-itinerary-item-id" style={{ margin: 0 }}>Pilih Item / Agenda Itinerary</label>
+                        <button type="button" id="btn-quick-new-agenda" className="btn btn-secondary" style={{ padding: '4px 10px', fontSize: '0.74rem' }}>
+                          + Agenda Baru
+                        </button>
+                      </div>
+                      <select id="form-itinerary-item-id">
+                        <option value="">— Pilih Agenda (atau tambah baru) —</option>
+                      </select>
+                      <small id="form-itinerary-day-hint" className="muted" style={{ fontSize: '0.72rem', marginTop: '3px' }}></small>
+                    </div>
+
+                    <div id="quick-new-agenda-box" className="hidden" style={{ padding: '10px', borderRadius: '10px', background: 'var(--surface)', border: '1px solid var(--border)', display: 'grid', gap: '8px' }}>
+                      <strong style={{ fontSize: '0.78rem' }}>➕ Tambah Agenda Baru ke Itinerary Ini</strong>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        <input type="text" id="quick-agenda-name" placeholder="Nama agenda (cth: Makan Siang / Tiket)" style={{ flex: '1 1 160px' }} />
+                        <input type="time" id="quick-agenda-time" defaultValue="12:00" style={{ flex: '0 0 110px' }} />
+                        <button type="button" id="btn-save-quick-agenda" className="btn btn-primary" style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
+                          Tambah &amp; Hubungkan
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 <div className="field full">
                   <label htmlFor="form-merchant"><span data-i18n="formMerchantLbl">Konfirmasi Nama Merchant / Toko</span> <span className="req-star" aria-hidden="true">*</span></label>
                   <div className="merchant-autocomplete-wrap">
@@ -305,13 +464,6 @@ export default function DashboardPage() {
                   <input type="text" id="form-notes" data-i18n-placeholder="formNotesPh" placeholder="Optional (e.g. team lunch)" />
                 </div>
 
-                <div className="field full" id="form-itinerary-wrap">
-                  <label htmlFor="form-itinerary-id" data-i18n="formItineraryLbl">🗓️ Hubungkan ke Itinerary (Opsional)</label>
-                  <select id="form-itinerary-id">
-                    <option value="" data-i18n="formItineraryNone">— Tidak dihubungkan ke Itinerary —</option>
-                  </select>
-                </div>
-
                 <div className="field full reimburse-field-card">
                   <label className="reimburse-toggle-row" htmlFor="form-reimburse">
                     <div>
@@ -327,16 +479,6 @@ export default function DashboardPage() {
                       <option value="claimed">Sudah Diklaim</option>
                     </select>
                   </div>
-                </div>
-
-                <div className="field full reimburse-field-card">
-                  <label className="reimburse-toggle-row" htmlFor="form-share-social">
-                    <div>
-                      <strong data-i18n="formSocialTitle">📸 Bagikan ke Social Journal setelah simpan?</strong>
-                      <small className="muted" style={{ display: 'block' }} data-i18n="formSocialDesc">Jika dicentang, Anda akan diarahkan ke halaman Social Journal untuk menulis ulasan tempat ini.</small>
-                    </div>
-                    <input type="checkbox" id="form-share-social" />
-                  </label>
                 </div>
 
                 <div className="field full">
@@ -1107,6 +1249,7 @@ export default function DashboardPage() {
       </div>
 
       <div id="toast-container" className="toast-container" aria-live="polite"></div>
+      <PayRekapStoryModal />
     </>
   );
 }

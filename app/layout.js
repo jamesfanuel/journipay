@@ -1,12 +1,4 @@
-import { Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
-
-const plusJakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700', '800'],
-  display: 'swap',
-  variable: '--font-sans',
-});
 
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://catat-struk.vercel.app';
 
@@ -105,8 +97,16 @@ export default function RootLayout({ children }) {
   };
 
   return (
-    <html lang="id" data-theme="light" className={plusJakarta.variable}>
-      <body className={plusJakarta.className}>
+    <html lang="id" data-theme="light">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+        />
+      </head>
+      <body>
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

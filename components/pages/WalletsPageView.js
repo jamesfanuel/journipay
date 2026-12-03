@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import AppNavigation from '@/components/AppNavigation';
 import CustomSelect from '@/components/CustomSelect';
+import ConfirmModal from '@/components/ConfirmModal';
 import LoadingOverlay from '@/components/LoadingOverlay';
 import { TrashIcon } from '@/components/AppIcons';
 import { I18N, getSavedLang } from '@/lib/i18n';
@@ -32,6 +33,11 @@ export default function WalletsPageView() {
   const [lang, setLang] = useState('en');
   const [username, setUsername] = useState('guest');
   const [monthlySalary, setMonthlySalary] = useState(12000000);
+  const [sideIncome, setSideIncome] = useState(0);
+  const [allInstallments, setAllInstallments] = useState([]);
+  const [allTransactions, setAllTransactions] = useState([]);
+  const [selectedYear, setSelectedYear] = useState(() => String(new Date().getFullYear()));
+  const [selectedMonth, setSelectedMonth] = useState(() => String(new Date().getMonth() + 1).padStart(2, '0'));
   const [userGender, setUserGender] = useState('');
   const [friends, setFriends] = useState([]);
   const [wallets, setWallets] = useState([]);
@@ -51,6 +57,7 @@ export default function WalletsPageView() {
   const [adjustCategory, setAdjustCategory] = useState(GLOBAL_EXPENSE_CATEGORIES[1]?.value || 'Pengeluaran Sehari-hari');
   const [syncToDashboard, setSyncToDashboard] = useState(true);
   const [adjustError, setAdjustError] = useState('');
+  const [confirmDeleteWallet, setConfirmDeleteWallet] = useState(null);
 
   const carouselRef = useRef(null);
   const walletsDbLoadedRef = useRef(false);
@@ -151,6 +158,36 @@ export default function WalletsPageView() {
           .finally(() => {
             walletsDbLoadedRef.current = true;
           });
+
+        // Muat gaji & sampingan terbaru, cicilan aktif bulan ini, serta pengeluaran berjalan bulan ini
+        const currentYmNow = new Date().toISOString().slice(0, 7);
+        fetch('/api/financial-plan', { headers: { Authorization: `Bearer ${auth.token}` } })
+          .then((r) => r.json())
+          .then((d) => {
+            if (d?.ok && d.plan) {
+              if (Number(d.plan.monthlySalary) > 0) setMonthlySalary(Number(d.plan.monthlySalary));
+              setSideIncome(Math.max(0, Number(d.plan.sideIncome) || 0));
+            }
+          })
+          .catch(() => { });
+
+        fetch('/api/installments', { headers: { Authorization: `Bearer ${auth.token}` } })
+          .then((r) => r.json())
+          .then((d) => {
+            if (d?.ok && Array.isArray(d.installments)) {
+              setAllInstallments(d.installments);
+            }
+          })
+          .catch(() => { });
+
+        fetch('/api/transactions', { headers: { Authorization: `Bearer ${auth.token}` } })
+          .then((r) => r.json())
+          .then((d) => {
+            if (d?.ok && Array.isArray(d.transactions)) {
+              setAllTransactions(d.transactions);
+            }
+          })
+          .catch(() => { });
       }
     } catch { }
   }, []);
@@ -185,22 +222,174 @@ export default function WalletsPageView() {
     }
   }, [wallets, activeWalletId]);
 
+  const selectedYm = `${selectedYear}-${selectedMonth}`;
+  const currentYmNow = new Date().toISOString().slice(0, 7);
+
+  // Hitung bulan sebelumnya & tanggal cutoff (tanggal terakhir bulan)
+  const cutoffMeta = useMemo(() => {
+    const [sy, sm] = selectedYm.split('-').map(Number);
+    const monthsIdShort = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    const monthsEnShort = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const prevDateObj = new Date(sy, sm - 1, 0); // tanggal terakhir bulan sebelumnya
+    const prevY = prevDateObj.getFullYear();
+    const prevM = prevDateObj.getMonth() + 1;
+    const prevLastDay = prevDateObj.getDate();
+    const prevYm = `${prevY}-${String(prevM).padStart(2, '0')}`;
+
+    const curLastDateObj = new Date(sy, sm, 0); // tanggal terakhir bulan terpilih
+    const curLastDay = curLastDateObj.getDate();
+
+    return {
+      prevYm,
+      prevCutoffId: `${prevLastDay} ${monthsIdShort[prevM - 1]} ${prevY}`,
+      prevCutoffEn: `${prevLastDay} ${monthsEnShort[prevM - 1]} ${prevY}`,
+      curCutoffId: `${curLastDay} ${monthsIdShort[sm - 1]} ${sy}`,
+      curCutoffEn: `${curLastDay} ${monthsEnShort[sm - 1]} ${sy}`,
+    };
+  }, [selectedYm]);
+
+  const availableYears = useMemo(() => {
+    const curY = new Date().getFullYear();
+    const set = new Set([String(curY), String(curY + 1)]);
+    (allTransactions || []).forEach((tx) => {
+      const y = String(tx?.date || '').slice(0, 4);
+      if (/^\d{4}$/.test(y)) set.add(y);
+    });
+    (wallets || []).forEach((w) => {
+      (w.entries || []).forEach((e) => {
+        const y = String(e?.month || e?.date || '').slice(0, 4);
+        if (/^\d{4}$/.test(y)) set.add(y);
+      });
+    });
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [allTransactions, wallets]);
+
+  const activeInstallmentDue = useMemo(() => {
+    const [cy, cm] = selectedYm.split('-').map(Number);
+    return (allInstallments || []).reduce((sum, inst) => {
+      if (inst.isClosed && inst.closedAt && inst.closedAt < selectedYm) return sum;
+      const tenor = Math.max(1, Number(inst.totalTenor) || 1);
+      const [sy, sm] = String(inst.startMonth || '').split('-').map(Number);
+      if (!sy || !sm || !cy || !cm) return sum;
+      const idx = (cy - sy) * 12 + (cm - sm) + 1;
+      if (idx >= 1 && idx <= tenor) return sum + (Number(inst.monthlyAmount) || 0);
+      return sum;
+    }, 0);
+  }, [allInstallments, selectedYm]);
+
+  const runningExpenseThisMonth = useMemo(() => {
+    return (allTransactions || [])
+      .filter((tx) => {
+        if (!tx || tx.status === 'outstanding') return false;
+        if (!String(tx.date || '').startsWith(`${selectedYm}-`)) return false;
+        if (String(tx.id || '').startsWith('tx_wallet_')) return false;
+        if (String(tx.category || '').toLowerCase().includes('cicilan')) return false;
+        return true;
+      })
+      .reduce((s, tx) => s + (Number(tx.total) || 0), 0);
+  }, [allTransactions, selectedYm]);
+
+  // Hitung status tiap dompet untuk bulan terpilih (termasuk sisa dana terbawa otomatis dari bulan sebelumnya)
+  const periodWallets = useMemo(() => {
+    return (wallets || []).map((w) => {
+      const rawEntries = Array.isArray(w.entries) ? w.entries : [];
+      const normEntries = rawEntries.map((ent) => {
+        const entMonth = String(ent.month || ent.date || '').slice(0, 7) || currentYmNow;
+        const mode = ent.mode === 'topup' ? 'topup' : 'spend';
+        const label = ent.note || ent.merchant || (mode === 'topup' ? 'Tambah alokasi' : 'Pemakaian saldo');
+        const timeText = ent.date ? `${ent.date}${ent.at ? ` • ${ent.at}` : ''}` : (ent.at || entMonth);
+        return { ...ent, entMonth, mode, label, timeText };
+      });
+
+      const baseAllocated = Math.max(0, Number(w.allocated) || 0);
+      const baseUsed = Math.max(0, Number(w.used) || 0);
+
+      let carryOver = 0;
+      let monthTopUp = 0;
+      let monthSpend = 0;
+
+      if (selectedYm > currentYmNow) {
+        // Bulan mendatang: sisa saldo bulan ini otomatis terbawa sebagai pemasukan awal bulan berikutnya
+        const currentRemaining = Math.max(0, baseAllocated - baseUsed);
+        const futurePriorTopUp = normEntries
+          .filter((e) => e.entMonth > currentYmNow && e.entMonth < selectedYm && e.mode === 'topup')
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        const futurePriorSpend = normEntries
+          .filter((e) => e.entMonth > currentYmNow && e.entMonth < selectedYm && e.mode === 'spend')
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        carryOver = Math.max(0, currentRemaining + futurePriorTopUp - futurePriorSpend);
+        monthTopUp = normEntries
+          .filter((e) => e.entMonth === selectedYm && e.mode === 'topup')
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        monthSpend = normEntries
+          .filter((e) => e.entMonth === selectedYm && e.mode === 'spend')
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      } else if (selectedYm === currentYmNow) {
+        const priorTopUp = normEntries
+          .filter((e) => e.entMonth < selectedYm && e.mode === 'topup')
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        const priorSpend = normEntries
+          .filter((e) => e.entMonth < selectedYm && e.mode === 'spend')
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        carryOver = Math.max(0, priorTopUp - priorSpend);
+        const thisMonthEntriesTopUp = normEntries
+          .filter((e) => e.entMonth === selectedYm && e.mode === 'topup')
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        const thisMonthEntriesSpend = normEntries
+          .filter((e) => e.entMonth === selectedYm && e.mode === 'spend')
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        monthTopUp = Math.max(0, baseAllocated - carryOver, thisMonthEntriesTopUp);
+        monthSpend = Math.max(baseUsed, thisMonthEntriesSpend);
+      } else {
+        const priorTopUp = normEntries
+          .filter((e) => e.entMonth < selectedYm && e.mode === 'topup')
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        const priorSpend = normEntries
+          .filter((e) => e.entMonth < selectedYm && e.mode === 'spend')
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        carryOver = Math.max(0, priorTopUp - priorSpend);
+        monthTopUp = normEntries
+          .filter((e) => e.entMonth === selectedYm && e.mode === 'topup')
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        monthSpend = normEntries
+          .filter((e) => e.entMonth === selectedYm && e.mode === 'spend')
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      }
+
+      return {
+        ...w,
+        allocated: carryOver + monthTopUp,
+        used: monthSpend,
+        carryOver,
+        monthTopUp,
+        monthSpend,
+        periodEntries: normEntries.filter((e) => e.entMonth === selectedYm),
+      };
+    });
+  }, [wallets, selectedYm, currentYmNow]);
+
   const activeWallet = useMemo(
-    () => wallets.find((w) => w.id === activeWalletId) || wallets[0] || null,
-    [wallets, activeWalletId]
+    () => periodWallets.find((w) => w.id === activeWalletId) || periodWallets[0] || null,
+    [periodWallets, activeWalletId]
   );
 
   const walletSummary = useMemo(() => {
     let totalAllocated = 0;
     let totalUsed = 0;
-    (wallets || []).forEach((w) => {
+    let totalCarryOver = 0;
+    let totalNewMonthAlloc = 0;
+    (periodWallets || []).forEach((w) => {
       totalAllocated += Math.max(0, Number(w.allocated) || 0);
       totalUsed += Math.max(0, Number(w.used) || 0);
+      totalCarryOver += Math.max(0, Number(w.carryOver) || 0);
+      totalNewMonthAlloc += Math.max(0, Number(w.monthTopUp) || 0);
     });
-    const totalRemaining = totalAllocated - totalUsed;
-    const unallocatedSalary = (Number(monthlySalary) || 0) - totalAllocated;
-    return { totalAllocated, totalUsed, totalRemaining, unallocatedSalary };
-  }, [wallets, monthlySalary]);
+    const totalRemaining = Math.max(0, totalAllocated - totalUsed);
+    const totalIncome = (Number(monthlySalary) || 0) + (Number(sideIncome) || 0);
+    const totalCommitted = (Number(activeInstallmentDue) || 0) + (Number(runningExpenseThisMonth) || 0);
+    const unallocatedSalary = totalIncome - totalCommitted - totalNewMonthAlloc;
+    return { totalAllocated, totalUsed, totalRemaining, totalCarryOver, totalIncome, totalCommitted, unallocatedSalary };
+  }, [periodWallets, monthlySalary, sideIncome, activeInstallmentDue, runningExpenseThisMonth]);
 
   const selectWallet = (id, index) => {
     setActiveWalletId(id);
@@ -262,7 +451,18 @@ export default function WalletsPageView() {
     if (!activeWallet) return;
     setAdjustError('');
     const amt = CurrencyHelper.parse(adjustAmount);
-    if (amt <= 0) return;
+    if (amt <= 0) {
+      setAdjustError(
+        mode === 'spend'
+          ? (isEn
+            ? '⚠️ Please enter an amount to spend first (or pick a preset above).'
+            : '⚠️ Masukkan nominal saldo yang ingin dipakai terlebih dahulu (atau pilih preset di atas).')
+          : (isEn
+            ? '⚠️ Please enter an amount to add funds first (or pick a preset above).'
+            : '⚠️ Masukkan nominal dana yang ingin ditambahkan terlebih dahulu (atau pilih preset di atas).')
+      );
+      return;
+    }
 
     const currentLeft = Math.max(0, (Number(activeWallet.allocated) || 0) - (Number(activeWallet.used) || 0));
     if (mode === 'spend' && amt > currentLeft) {
@@ -282,22 +482,27 @@ export default function WalletsPageView() {
       return;
     }
 
+    const nowObj = new Date();
+    const todayIso = nowObj.toISOString().slice(0, 10);
+    const entryDate = selectedYm === currentYmNow ? todayIso : `${selectedYm}-01`;
     const entry = {
       id: `we_${Date.now()}`,
       mode,
       amount: amt,
       category: mode === 'spend' ? adjustCategory : '',
       note: adjustNote.trim() || (mode === 'spend' ? 'Pemakaian saldo' : 'Tambah alokasi'),
-      at: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+      date: entryDate,
+      month: selectedYm,
+      at: nowObj.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
     };
     setWallets((prev) =>
       prev.map((w) => {
         if (w.id !== activeWallet.id) return w;
         const prevEntries = Array.isArray(w.entries) ? w.entries : [];
         if (mode === 'spend') {
-          return { ...w, used: (Number(w.used) || 0) + amt, entries: [entry, ...prevEntries].slice(0, 10) };
+          return { ...w, used: (Number(w.used) || 0) + amt, entries: [entry, ...prevEntries].slice(0, 60) };
         }
-        return { ...w, allocated: (Number(w.allocated) || 0) + amt, entries: [entry, ...prevEntries].slice(0, 10) };
+        return { ...w, allocated: (Number(w.allocated) || 0) + amt, entries: [entry, ...prevEntries].slice(0, 60) };
       })
     );
 
@@ -378,10 +583,30 @@ export default function WalletsPageView() {
 
       <div className="route-page-head">
         <div>
-          <span className="auth-badge">👛 DIGITAL WALLET PROTOTYPE</span>
+          <span className="auth-badge">👛 DIGITAL WALLET</span>
           <h2>{isEn ? 'Digital Wallets' : 'Dompet Digital'}</h2>
         </div>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <div style={{ minWidth: '100px' }}>
+            <CustomSelect
+              value={selectedYear}
+              onChange={(val) => setSelectedYear(val)}
+              ariaLabel={isEn ? 'Select Year' : 'Pilih Tahun'}
+              options={availableYears.map((y) => ({ value: y, label: y }))}
+            />
+          </div>
+          <div style={{ minWidth: '132px' }}>
+            <CustomSelect
+              value={selectedMonth}
+              onChange={(val) => setSelectedMonth(val)}
+              ariaLabel={isEn ? 'Select Month' : 'Pilih Bulan'}
+              options={['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map((mo, idx) => {
+                const namesId = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+                const namesEn = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+                return { value: mo, label: isEn ? namesEn[idx] : namesId[idx] };
+              })}
+            />
+          </div>
           <button
             type="button"
             className="btn btn-primary"
@@ -389,7 +614,6 @@ export default function WalletsPageView() {
           >
             {showCreateForm ? (isEn ? 'Close' : 'Tutup') : (isEn ? '+ New Wallet' : '+ Buat Dompet')}
           </button>
-          <Link href="/" className="btn btn-secondary route-back-desktop-only">{t.backDashboard}</Link>
         </div>
       </div>
 
@@ -428,20 +652,33 @@ export default function WalletsPageView() {
               color: walletSummary.unallocatedSalary < 0 ? '#ffffff' : '#065f46',
               boxShadow: '0 6px 14px rgba(15, 23, 42, 0.14)',
             }}
+            title={
+              isEn
+                ? `Income ${formatRp(walletSummary.totalIncome)} − Installments ${formatRp(activeInstallmentDue)} − Running Expenses ${formatRp(runningExpenseThisMonth)} − Wallets ${formatRp(walletSummary.totalAllocated)}`
+                : `Pemasukan ${formatRp(walletSummary.totalIncome)} − Cicilan ${formatRp(activeInstallmentDue)} − Biaya Berjalan ${formatRp(runningExpenseThisMonth)} − Alokasi Dompet ${formatRp(walletSummary.totalAllocated)}`
+            }
           >
             {walletSummary.unallocatedSalary < 0
-              ? (isEn ? `Over Salary: ${formatRp(Math.abs(walletSummary.unallocatedSalary))}` : `Melebihi Gaji: ${formatRp(Math.abs(walletSummary.unallocatedSalary))}`)
-              : (isEn ? `Unallocated Salary: ${formatRp(walletSummary.unallocatedSalary)}` : `Sisa Gaji Belum Dibagi: ${formatRp(walletSummary.unallocatedSalary)}`)}
+              ? (isEn ? `Over Salary: ${formatRp(Math.abs(walletSummary.unallocatedSalary))}` : `Melebihi Sisa Gaji: ${formatRp(Math.abs(walletSummary.unallocatedSalary))}`)
+              : (isEn ? `Available Salary Left: ${formatRp(walletSummary.unallocatedSalary)}` : `Sisa Gaji Tersedia: ${formatRp(walletSummary.unallocatedSalary)}`)}
           </span>
         </div>
       </div>
 
-      {/* Collapsible Create Wallet Form (No Icon Picker) */}
+      {/* Modal Buat Dompet Baru */}
       {showCreateForm && (
-        <form onSubmit={handleAddWallet} className="card" style={{ marginBottom: '16px', display: 'grid', gap: '12px' }}>
-          <h3 style={{ margin: 0, fontSize: '1rem' }}>
-            {isEn ? 'Add New Person / Pocket Wallet' : 'Tambah Dompet Baru'}
-          </h3>
+        <div className="modal modal-center" role="dialog" aria-modal="true" aria-labelledby="create-wallet-modal-title">
+          <div className="modal-backdrop" onClick={() => setShowCreateForm(false)}></div>
+          <div className="modal-sheet" style={{ maxWidth: '520px' }}>
+            <div className="modal-header">
+              <h3 id="create-wallet-modal-title" style={{ margin: 0, fontSize: '1rem' }}>
+                👛 {isEn ? 'Add New Person / Pocket Wallet' : 'Tambah Dompet Baru'}
+              </h3>
+              <button type="button" className="icon-btn" onClick={() => setShowCreateForm(false)} aria-label="Tutup">
+                &times;
+              </button>
+            </div>
+            <form onSubmit={handleAddWallet} className="modal-body" style={{ display: 'grid', gap: '12px' }}>
           <div className="form-grid">
             <div className="field">
               <label>{isEn ? 'Registered Owner (Tagged User)' : 'Pemilik Dompet (User Terdaftar)'}</label>
@@ -561,7 +798,9 @@ export default function WalletsPageView() {
               {isEn ? '+ Save Wallet' : '+ Simpan Dompet'}
             </button>
           </div>
-        </form>
+            </form>
+          </div>
+        </div>
       )}
 
       {wallets.length === 0 ? (
@@ -596,12 +835,12 @@ export default function WalletsPageView() {
             <div className="wallet-stack-shell">
               <div
                 className="wallet-stack"
-                style={{ height: `${Math.max(196, (wallets.length - 1) * 54 + 202)}px` }}
+                style={{ height: `${Math.max(196, (periodWallets.length - 1) * 54 + 202)}px` }}
               >
                 {(() => {
-                  const activeIdx = Math.max(0, wallets.findIndex((item) => item.id === activeWallet?.id));
+                  const activeIdx = Math.max(0, periodWallets.findIndex((item) => item.id === activeWallet?.id));
                   let backSlot = 0;
-                  return wallets.map((w, idx) => {
+                  return periodWallets.map((w, idx) => {
                     const alloc = Math.max(0, Number(w.allocated) || 0);
                     const used = Math.max(0, Number(w.used) || 0);
                     const left = alloc - used;
@@ -728,7 +967,7 @@ export default function WalletsPageView() {
                     type="button"
                     className="btn btn-danger-outline"
                     style={{ padding: '6px 12px', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                    onClick={() => setWallets((prev) => prev.filter((item) => item.id !== activeWallet.id))}
+                    onClick={() => setConfirmDeleteWallet(activeWallet)}
                   >
                     <TrashIcon size={14} />
                     <span>{isEn ? 'Delete Wallet' : 'Hapus Dompet'}</span>
@@ -745,7 +984,10 @@ export default function WalletsPageView() {
                       type="button"
                       className="btn btn-secondary"
                       style={{ padding: '6px 10px', fontSize: '0.76rem' }}
-                      onClick={() => setAdjustAmount(formatRupiahInput(preset))}
+                      onClick={() => {
+                        setAdjustAmount(formatRupiahInput(preset));
+                        setAdjustError('');
+                      }}
                     >
                       {formatRp(preset)}
                     </button>
@@ -786,7 +1028,7 @@ export default function WalletsPageView() {
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={parsedAdjustAmt <= 0 || spendExceedsBalance}
+                    disabled={spendExceedsBalance}
                     onClick={() => handleWalletAction('spend')}
                   >
                     {isEn ? '- Record Spend' : '- Pakai Saldo'}
@@ -794,7 +1036,6 @@ export default function WalletsPageView() {
                   <button
                     type="button"
                     className="btn btn-secondary"
-                    disabled={parsedAdjustAmt <= 0}
                     onClick={() => handleWalletAction('topup')}
                   >
                     {isEn ? '+ Add Funds' : '+ Tambah Dana'}
@@ -822,45 +1063,106 @@ export default function WalletsPageView() {
                 )}
               </div>
 
-              {/* Mini Activity Log inside Active Wallet */}
-              <div>
-                <strong style={{ fontSize: '0.86rem', display: 'block', marginBottom: '6px' }}>
-                  {isEn ? 'Recent Wallet Activity' : 'Riwayat Pemakaian Dompet Ini'}
-                </strong>
-                {(!activeWallet.entries || activeWallet.entries.length === 0) ? (
-                  <p className="muted" style={{ margin: 0, fontSize: '0.8rem' }}>
-                    {isEn ? 'No activity recorded in this pocket yet.' : 'Belum ada catatan pemakaian di dompet ini.'}
-                  </p>
-                ) : (
-                  <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '6px' }}>
-                    {activeWallet.entries.map((ent) => (
-                      <li
-                        key={ent.id}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          fontSize: '0.82rem',
-                          padding: '8px 10px',
-                          borderRadius: '10px',
-                          background: 'var(--surface-alt)',
-                        }}
-                      >
-                        <span>
-                          <strong>{ent.note}</strong> <small className="muted">• {ent.at}</small>
+              {/* Monthly Activity History inside Active Wallet (Filtered by Top Year + Month) */}
+              {(() => {
+                const filteredEntries = Array.isArray(activeWallet.periodEntries) ? activeWallet.periodEntries : [];
+                const carryOverAmt = Math.max(0, Number(activeWallet.carryOver) || 0);
+                const sumTopUp = carryOverAmt + filteredEntries.filter((e) => e.mode === 'topup').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+                const sumSpend = filteredEntries.filter((e) => e.mode === 'spend').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+                return (
+                  <div style={{ display: 'grid', gap: '8px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '0.86rem' }}>
+                        {isEn ? `Wallet Activity (${selectedYm})` : `Riwayat Dompet (${selectedYm})`}
+                      </strong>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', fontSize: '0.75rem' }}>
+                        <span style={{ padding: '3px 9px', borderRadius: '999px', background: 'rgba(16, 185, 129, 0.12)', color: '#047857', fontWeight: 700 }}>
+                          {isEn ? 'In:' : 'Masuk:'} +{formatRp(sumTopUp)}
                         </span>
-                        <strong style={{ color: ent.mode === 'spend' ? '#dc2626' : '#059669' }}>
-                          {ent.mode === 'spend' ? '-' : '+'}{formatRp(ent.amount)}
-                        </strong>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+                        <span style={{ padding: '3px 9px', borderRadius: '999px', background: 'rgba(239, 68, 68, 0.1)', color: '#b91c1c', fontWeight: 700 }}>
+                          {isEn ? 'Out:' : 'Keluar:'} -{formatRp(sumSpend)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {carryOverAmt === 0 && filteredEntries.length === 0 ? (
+                      <p className="muted" style={{ margin: 0, fontSize: '0.8rem' }}>
+                        {isEn ? 'No activity recorded for this month yet.' : 'Belum ada catatan pemakaian pada bulan ini.'}
+                      </p>
+                    ) : (
+                      <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '6px', maxHeight: '220px', overflowY: 'auto' }}>
+                        {carryOverAmt > 0 && (
+                          <li
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: '8px',
+                              fontSize: '0.82rem',
+                              padding: '8px 10px',
+                              borderRadius: '10px',
+                              background: 'rgba(16, 185, 129, 0.1)',
+                              border: '1px solid rgba(16, 185, 129, 0.28)',
+                            }}
+                          >
+                            <span>
+                              <strong>🔄 {isEn ? 'Carried Over from Previous Month' : 'Sisa Terbawa dari Bulan Sebelumnya'}</strong>
+                            </span>
+                            <strong style={{ color: '#047857', whiteSpace: 'nowrap' }}>
+                              +{formatRp(carryOverAmt)}
+                            </strong>
+                          </li>
+                        )}
+                        {filteredEntries.map((ent) => (
+                          <li
+                            key={ent.id}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: '8px',
+                              fontSize: '0.82rem',
+                              padding: '8px 10px',
+                              borderRadius: '10px',
+                              background: 'var(--surface-alt)',
+                            }}
+                          >
+                            <span>
+                              <strong>{ent.label}</strong> <small className="muted">• {ent.timeText}</small>
+                            </span>
+                            <strong style={{ color: ent.mode === 'spend' ? '#dc2626' : '#059669', whiteSpace: 'nowrap' }}>
+                              {ent.mode === 'spend' ? '-' : '+'}{formatRp(ent.amount)}
+                            </strong>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })()}
             </section>
           )}
           </div>
         </>
       )}
+      <ConfirmModal
+        open={Boolean(confirmDeleteWallet)}
+        title={isEn ? 'Delete Wallet?' : 'Hapus Dompet Digital?'}
+        message={
+          isEn
+            ? `Are you sure you want to delete wallet "${confirmDeleteWallet?.name || ''}"?`
+            : `Apakah Anda yakin ingin menghapus dompet "${confirmDeleteWallet?.name || ''}"?`
+        }
+        confirmLabel={isEn ? 'Yes, Delete' : 'Ya, Hapus'}
+        cancelLabel={isEn ? 'Cancel' : 'Batal'}
+        onConfirm={() => {
+          if (confirmDeleteWallet) {
+            setWallets((prev) => prev.filter((item) => item.id !== confirmDeleteWallet.id));
+          }
+          setConfirmDeleteWallet(null);
+        }}
+        onCancel={() => setConfirmDeleteWallet(null)}
+      />
     </div>
   );
 }

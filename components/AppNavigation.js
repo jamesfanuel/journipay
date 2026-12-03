@@ -10,6 +10,7 @@ import CustomSelect from '@/components/CustomSelect';
 import CustomDatePicker from '@/components/CustomDatePicker';
 import { DatePickerHelper } from '@/lib/date-picker';
 import OnboardingTour, { TOUR_STORAGE_KEY } from '@/components/OnboardingTour';
+import ConfirmModal from '@/components/ConfirmModal';
 import { isDemoSession, DEMO_USER } from '@/lib/demo-data';
 
 const LANG_OPTIONS = [
@@ -62,6 +63,15 @@ export default function AppNavigation({ showWhatsNew = true }) {
   const [unlockOtpToken, setUnlockOtpToken] = useState('');
   const [unlockMaskedEmail, setUnlockMaskedEmail] = useState('');
   const [friendReqCount, setFriendReqCount] = useState(0);
+  const [friendsOpen, setFriendsOpen] = useState(false);
+  const [friendsLoading, setFriendsLoading] = useState(false);
+  const [friendsData, setFriendsData] = useState({ groups: ['Umum'], friends: [], incomingRequests: [], outgoingRequests: [] });
+  const [newGroupName, setNewGroupName] = useState('');
+  const [inviteGroupName, setInviteGroupName] = useState('Umum');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [friendsMsg, setFriendsMsg] = useState({ text: '', isErr: false });
+  const [friendsBusy, setFriendsBusy] = useState(false);
+  const [confirmRemoveFriend, setConfirmRemoveFriend] = useState('');
 
   useEffect(() => {
     fetch('/api/version', { cache: 'no-store' })
@@ -487,12 +497,124 @@ export default function AppNavigation({ showWhatsNew = true }) {
     }
   };
 
+  const loadInlineFriends = async () => {
+    setFriendsLoading(true);
+    try {
+      const authRaw = localStorage.getItem('catatstruk_auth_v1');
+      const auth = authRaw ? JSON.parse(authRaw) : null;
+      if (!auth?.token) {
+        setFriendsLoading(false);
+        return;
+      }
+      const res = await fetch('/api/friends', { headers: { Authorization: `Bearer ${auth.token}` } });
+      const d = await res.json().catch(() => ({}));
+      if (d?.ok) {
+        const groups = Array.isArray(d.groups) && d.groups.length > 0 ? d.groups : ['Umum'];
+        const friends = Array.isArray(d.friends) ? d.friends : [];
+        const incomingRequests = Array.isArray(d.incomingRequests) ? d.incomingRequests : [];
+        const outgoingRequests = Array.isArray(d.outgoingRequests) ? d.outgoingRequests : [];
+        setFriendsData({ groups, friends, incomingRequests, outgoingRequests });
+        setFriendReqCount(incomingRequests.length);
+        if (!groups.includes(inviteGroupName)) setInviteGroupName(groups[0] || 'Umum');
+        try {
+          localStorage.setItem('catatstruk_groups_v1', JSON.stringify({ groups, friends }));
+        } catch { }
+      }
+    } catch { } finally {
+      setFriendsLoading(false);
+    }
+  };
+
+  const handleInlineCreateGroup = async () => {
+    const clean = newGroupName.trim();
+    if (!clean || friendsBusy) return;
+    setFriendsBusy(true);
+    setFriendsMsg({ text: '', isErr: false });
+    try {
+      const auth = JSON.parse(localStorage.getItem('catatstruk_auth_v1') || '{}');
+      const res = await fetch('/api/friends', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth?.token || ''}` },
+        body: JSON.stringify({ action: 'create_group', groupName: clean }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d?.ok) throw new Error(d?.error || 'Gagal membuat grup.');
+      setNewGroupName('');
+      setInviteGroupName(d.groupName || clean);
+      setFriendsMsg({ text: lang === 'en' ? `Group "${d.groupName || clean}" created!` : `Grup "${d.groupName || clean}" berhasil dibuat!`, isErr: false });
+      await loadInlineFriends();
+    } catch (err) {
+      setFriendsMsg({ text: err?.message || 'Gagal membuat grup.', isErr: true });
+    } finally {
+      setFriendsBusy(false);
+    }
+  };
+
+  const handleInlineInviteFriend = async () => {
+    const email = inviteEmail.trim();
+    if (!email || friendsBusy) return;
+    setFriendsBusy(true);
+    setFriendsMsg({ text: '', isErr: false });
+    try {
+      const auth = JSON.parse(localStorage.getItem('catatstruk_auth_v1') || '{}');
+      const res = await fetch('/api/friends', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth?.token || ''}` },
+        body: JSON.stringify({ email, groupName: inviteGroupName || 'Umum' }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d?.ok) throw new Error(d?.error || 'Gagal mengundang teman.');
+      setInviteEmail('');
+      setFriendsMsg({ text: lang === 'en' ? 'Invitation sent!' : 'Undangan berhasil dikirim!', isErr: false });
+      await loadInlineFriends();
+    } catch (err) {
+      setFriendsMsg({ text: err?.message || 'Gagal mengundang teman.', isErr: true });
+    } finally {
+      setFriendsBusy(false);
+    }
+  };
+
+  const handleInlineRespondRequest = async (requestId, action) => {
+    if (friendsBusy) return;
+    setFriendsBusy(true);
+    try {
+      const auth = JSON.parse(localStorage.getItem('catatstruk_auth_v1') || '{}');
+      await fetch('/api/friends', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth?.token || ''}` },
+        body: JSON.stringify({ action, requestId }),
+      });
+      await loadInlineFriends();
+    } catch { } finally {
+      setFriendsBusy(false);
+    }
+  };
+
+  const handleInlineRemoveFriend = async (friendUsername) => {
+    if (friendsBusy) return;
+    setFriendsBusy(true);
+    try {
+      const auth = JSON.parse(localStorage.getItem('catatstruk_auth_v1') || '{}');
+      await fetch('/api/friends', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth?.token || ''}` },
+        body: JSON.stringify({ friendUsername }),
+      });
+      await loadInlineFriends();
+    } catch { } finally {
+      setFriendsBusy(false);
+    }
+  };
+
   const handleOpenFriends = () => {
     setProfileOpen(false);
+    setMenuOpen(false);
     if (isDashboard) {
       window.dispatchEvent(new CustomEvent('catatstruk-open-friends'));
     } else {
-      router.push('/?open=friends');
+      setFriendsMsg({ text: '', isErr: false });
+      setFriendsOpen(true);
+      loadInlineFriends();
     }
   };
 
@@ -589,20 +711,6 @@ export default function AppNavigation({ showWhatsNew = true }) {
         </div>
 
         <div className="topbar-actions" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-          {!isDashboard && (
-            <Link
-              href={isDemoSession() ? '/demo' : '/'}
-              className="mobile-header-back-btn"
-              title={t.backDashboard || 'Kembali ke Beranda'}
-              aria-label={t.backDashboard || 'Kembali ke Beranda'}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <line x1="19" y1="12" x2="5" y2="12" />
-                <polyline points="12 19 5 12 12 5" />
-              </svg>
-              <span>{t.navDashboard || 'Beranda'}</span>
-            </Link>
-          )}
           {isDashboard && (
             <>
               <button
@@ -846,6 +954,19 @@ export default function AppNavigation({ showWhatsNew = true }) {
 
             <div className="desktop-nav-bottom">
               <div className="desktop-nav-divider" />
+              <button
+                type="button"
+                className="desktop-nav-item"
+                onClick={() => window.dispatchEvent(new CustomEvent('journipay-open-payrekap'))}
+                title={`PayRekap ${new Date().getFullYear()}`}
+              >
+                <span className="desktop-nav-ico" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                  </svg>
+                </span>
+                <span className="desktop-nav-label">PayRekap {new Date().getFullYear()}</span>
+              </button>
               <button
                 type="button"
                 className="desktop-nav-item"
@@ -1457,6 +1578,161 @@ export default function AppNavigation({ showWhatsNew = true }) {
           </div>
         </div>
       )}
+
+      {/* Modal Groups & Invite langsung di halaman manapun (tanpa balik ke Dashboard) */}
+      {friendsOpen && !isDashboard && (
+        <div className="modal modal-center" role="dialog" aria-modal="true" aria-labelledby="nav-friends-title">
+          <div className="modal-backdrop" onClick={() => setFriendsOpen(false)}></div>
+          <div className="modal-sheet" style={{ maxWidth: '520px' }}>
+            <div className="modal-header">
+              <div>
+                <span className="auth-badge" style={{ marginBottom: '4px' }}>
+                  {lang === 'en' ? 'EXCLUSIVE • MAX 50 MEMBERS' : 'EKSKLUSIF • MAKS. 50 ANGGOTA'}
+                </span>
+                <h3 id="nav-friends-title" style={{ margin: 0 }}>
+                  {lang === 'en' ? 'Groups & Invite' : 'Grup & Teman'}
+                </h3>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setFriendsOpen(false)} aria-label="Tutup">
+                &times;
+              </button>
+            </div>
+
+            <div className="modal-body" style={{ display: 'grid', gap: '14px' }}>
+              {friendsMsg.text && (
+                <div
+                  style={{
+                    padding: '9px 12px',
+                    borderRadius: '10px',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    background: friendsMsg.isErr ? '#fef2f2' : '#ecfdf5',
+                    border: `1px solid ${friendsMsg.isErr ? '#fca5a5' : '#6ee7b7'}`,
+                    color: friendsMsg.isErr ? '#b91c1c' : '#065f46',
+                  }}
+                >
+                  {friendsMsg.text}
+                </div>
+              )}
+
+              {/* 1. Buat Grup Baru */}
+              <div className="field" style={{ margin: 0 }}>
+                <label>{lang === 'en' ? '1. Create New Group *' : '1. Buat Grup Baru *'}</label>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    type="text"
+                    value={newGroupName}
+                    onChange={(e) => setNewGroupName(e.target.value)}
+                    placeholder={lang === 'en' ? 'e.g. Bali Trip, Office Team, Family' : 'cth: Trip Bali, Tim Kantor, Keluarga'}
+                    style={{ flex: 1 }}
+                  />
+                  <button type="button" className="btn btn-secondary" disabled={friendsBusy} onClick={handleInlineCreateGroup}>
+                    + {lang === 'en' ? 'Create' : 'Buat Grup'}
+                  </button>
+                </div>
+              </div>
+
+              {/* 2. Pilih Grup & Invite Anggota */}
+              <div className="field" style={{ margin: 0, display: 'grid', gap: '8px' }}>
+                <label>{lang === 'en' ? '2. Select Group & Invite Member (Registered Email)' : '2. Pilih Grup & Invite Anggota (Email Terdaftar)'}</label>
+                <CustomSelect
+                  value={inviteGroupName}
+                  onChange={(val) => setInviteGroupName(val)}
+                  ariaLabel="Pilih Grup"
+                  options={(friendsData.groups || ['Umum']).map((g) => ({ value: g, label: g }))}
+                />
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    type="email"
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    placeholder="friend@gmail.com"
+                    style={{ flex: 1 }}
+                  />
+                  <button type="button" className="btn btn-primary" disabled={friendsBusy} onClick={handleInlineInviteFriend}>
+                    Invite
+                  </button>
+                </div>
+              </div>
+
+              {/* Permintaan Masuk */}
+              {friendsData.incomingRequests.length > 0 && (
+                <div style={{ display: 'grid', gap: '8px', padding: '10px 12px', borderRadius: '12px', background: 'rgba(13, 148, 136, 0.08)', border: '1px solid rgba(13, 148, 136, 0.25)' }}>
+                  <strong style={{ fontSize: '0.84rem' }}>
+                    📩 {lang === 'en' ? 'Incoming Requests' : 'Permintaan Masuk'} ({friendsData.incomingRequests.length})
+                  </strong>
+                  {friendsData.incomingRequests.map((req) => (
+                    <div key={req.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.82rem' }}>
+                      <span><strong>@{req.fromUsername || req.from_username}</strong> ({req.groupName || req.group_name || 'Umum'})</span>
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <button type="button" className="btn btn-primary" style={{ padding: '4px 10px', fontSize: '0.74rem' }} onClick={() => handleInlineRespondRequest(req.id, 'accept_request')}>
+                          {lang === 'en' ? 'Accept' : 'Terima'}
+                        </button>
+                        <button type="button" className="btn btn-danger-outline" style={{ padding: '4px 10px', fontSize: '0.74rem' }} onClick={() => handleInlineRespondRequest(req.id, 'reject_request')}>
+                          {lang === 'en' ? 'Decline' : 'Tolak'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* 3. Daftar Grup & Anggota */}
+              <div style={{ display: 'grid', gap: '8px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ fontSize: '0.88rem' }}>{lang === 'en' ? '3. Groups & Members' : '3. Daftar Grup & Anggota'}</strong>
+                  <span className="merchant-visit-badge">{friendsData.friends.length} / 50 {lang === 'en' ? 'Members' : 'Anggota'}</span>
+                </div>
+                {friendsLoading ? (
+                  <p className="muted" style={{ fontSize: '0.82rem', margin: 0 }}>{lang === 'en' ? 'Loading...' : 'Memuat...'}</p>
+                ) : friendsData.friends.length === 0 ? (
+                  <p className="muted" style={{ fontSize: '0.82rem', margin: 0 }}>
+                    {lang === 'en' ? 'No friends added yet. Create a group and invite above.' : 'Belum ada teman terdaftar. Buat grup & undang teman di atas.'}
+                  </p>
+                ) : (
+                  <div style={{ display: 'grid', gap: '6px', maxHeight: '220px', overflowY: 'auto' }}>
+                    {friendsData.friends.map((f) => (
+                      <div key={f.username} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '8px 10px', borderRadius: '10px', background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
+                        <div>
+                          <strong style={{ fontSize: '0.84rem', display: 'block' }}>@{f.username}</strong>
+                          <small className="muted" style={{ fontSize: '0.72rem' }}>{f.groupName || 'Umum'}{f.email ? ` • ${f.email}` : ''}</small>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-danger-outline"
+                          style={{ padding: '4px 9px', fontSize: '0.72rem' }}
+                          disabled={friendsBusy}
+                          onClick={() => setConfirmRemoveFriend(f.username)}
+                        >
+                          {lang === 'en' ? 'Remove' : 'Hapus'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal
+        open={Boolean(confirmRemoveFriend)}
+        title={lang === 'en' ? 'Remove Friend?' : 'Hapus Teman?'}
+        message={
+          lang === 'en'
+            ? `Are you sure you want to remove @${confirmRemoveFriend} from your friends list?`
+            : `Apakah Anda yakin ingin menghapus @${confirmRemoveFriend} dari daftar teman?`
+        }
+        confirmLabel={lang === 'en' ? 'Yes, Remove' : 'Ya, Hapus'}
+        cancelLabel={lang === 'en' ? 'Cancel' : 'Batal'}
+        onConfirm={() => {
+          const target = confirmRemoveFriend;
+          setConfirmRemoveFriend('');
+          if (target) handleInlineRemoveFriend(target);
+        }}
+        onCancel={() => setConfirmRemoveFriend('')}
+      />
 
       <OnboardingTour
         open={tourOpen && !screenLocked}

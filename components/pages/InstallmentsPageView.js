@@ -272,6 +272,10 @@ export default function InstallmentsPageView() {
   const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [showAddForm, setShowAddForm] = useState(false);
   const [syncNotice, setSyncNotice] = useState('');
+  const [pendingPayChoice, setPendingPayChoice] = useState(null); // { inst, rowsToPay, clickedRow }
+  const [closeTargetInst, setCloseTargetInst] = useState(null);
+  const [closeReasonText, setCloseReasonText] = useState('');
+  const [closeConfirmStep, setCloseConfirmStep] = useState(false);
 
   // Form states
   const [nameInput, setNameInput] = useState('');
@@ -295,6 +299,7 @@ export default function InstallmentsPageView() {
   const [scanIsErr, setScanIsErr] = useState(false);
   const fileInputRef = useRef(null);
   const dbLoadedRef = useRef(false);
+  const syncTimerRef = useRef(null);
 
   useEffect(() => {
     setLang(getSavedLang());
@@ -420,25 +425,44 @@ export default function InstallmentsPageView() {
         ? selectedRow.amount
         : (Number(schedule.fixedMonthly) || Number(inst.monthlyAmount) || 0);
 
+      const isClosed = Boolean(inst.isClosed);
+      const closedAt = String(inst.closedAt || '');
+      const closeReason = String(inst.closeReason || '');
+      const currentYmNow = new Date().toISOString().slice(0, 7);
+      const paidTimestamps = inst.paidTimestamps && typeof inst.paidTimestamps === 'object' ? inst.paidTimestamps : {};
+      // Akumulasi cicilan yang sudah jatuh tempo s/d bulan berjalan dan belum lunas (0 jika sudah ditutup)
+      const unpaidDueUpToNowRows = isClosed
+        ? []
+        : schedule.rows.filter((r) => r.ym <= currentYmNow && !paidSet.has(r.ym));
+      const accumulatedDueUnpaid = unpaidDueUpToNowRows.reduce((s, r) => s + r.amount, 0);
+
       let remainingAmount = 0;
-      for (const r of schedule.rows) {
-        if (!paidSet.has(r.ym)) {
-          remainingAmount += r.amount;
+      if (!isClosed) {
+        for (const r of schedule.rows) {
+          if (!paidSet.has(r.ym)) {
+            remainingAmount += r.amount;
+          }
         }
       }
 
       return {
         ...inst,
+        isClosed,
+        closedAt,
+        closeReason,
+        paidTimestamps,
         interestType,
         hasBankInterest,
         endMonth,
         paidCount,
-        remainingCount,
+        remainingCount: isClosed ? 0 : remainingCount,
         remainingAmount,
+        unpaidDueUpToNowCount: unpaidDueUpToNowRows.length,
+        accumulatedDueUnpaid,
         monthIndex,
-        isDueInSelectedMonth,
+        isDueInSelectedMonth: isClosed ? false : isDueInSelectedMonth,
         isPaidInSelectedMonth,
-        isFullyPaid,
+        isFullyPaid: isFullyPaid || isClosed,
         hasFloating,
         fixedMonths,
         floatingMonths,
@@ -457,12 +481,15 @@ export default function InstallmentsPageView() {
   );
 
   const summary = useMemo(() => {
-    const monthlyTotal = dueThisMonth.reduce((s, i) => s + (Number(i.activeMonthlyAmount) || 0), 0);
+    // Akumulasi semua cicilan yang belum terceklist s/d bulan berjalan (sum pengeluaran cicilan bulan ini)
+    const monthlyTotal = computedList.reduce((s, i) => s + (Number(i.accumulatedDueUnpaid) || 0), 0);
+    const unpaidDueTermsCount = computedList.reduce((s, i) => s + (Number(i.unpaidDueUpToNowCount) || 0), 0);
     const paidThisMonthList = dueThisMonth.filter((i) => i.isPaidInSelectedMonth);
     const paidThisMonthAmount = paidThisMonthList.reduce((s, i) => s + (Number(i.activeMonthlyAmount) || 0), 0);
     const totalRemainingObligation = computedList.reduce((s, i) => s + i.remainingAmount, 0);
     return {
       monthlyTotal,
+      unpaidDueTermsCount,
       paidCount: paidThisMonthList.length,
       dueCount: dueThisMonth.length,
       paidThisMonthAmount,
@@ -587,86 +614,189 @@ export default function InstallmentsPageView() {
     setShowAddForm(false);
   };
 
-  const handleTogglePaidMonth = (inst, targetYm = selectedMonth, overrideAmount = null, overrideTerm = null) => {
-    const ym = targetYm || selectedMonth;
-    const paidSet = new Set(Array.isArray(inst.paidMonths) ? inst.paidMonths : []);
-    const wasPaid = paidSet.has(ym);
+  const showFloatingNotice = (msg) => {
+    setSyncNotice(msg);
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = setTimeout(() => setSyncNotice(''), 3800);
+  };
+
+  const isPaidRowLocked = (inst, ym) => {
+    const paidSet = new Set(Array.isArray(inst?.paidMonths) ? inst.paidMonths : []);
+    if (!paidSet.has(ym)) return false;
+    const tsMap = inst?.paidTimestamps && typeof inst.paidTimestamps === 'object' ? inst.paidTimestamps : {};
+    const stamped = tsMap[ym];
+    const ONE_MONTH_MS = 30 * 24 * 60 * 60 * 1000;
+    if (stamped) {
+      const t = new Date(stamped).getTime();
+      if (!Number.isNaN(t)) {
+        return Date.now() - t >= ONE_MONTH_MS;
+      }
+    }
+    // Fallback untuk data lama tanpa timestamp: terkunci jika sudah lewat >= 1 bulan dari bulan tagihan
+    const currentYmNow = new Date().toISOString().slice(0, 7);
+    return diffMonthsYM(ym, currentYmNow) >= 1;
+  };
+
+  const handleConfirmPayment = (dateMode) => {
+    if (!pendingPayChoice) return;
+    const { inst, rowsToPay } = pendingPayChoice;
+    const nowIsoFull = new Date().toISOString();
+    const todayIso = nowIsoFull.slice(0, 10);
+    const currentYm = todayIso.slice(0, 7);
+
+    // 1. Centang semua bulan yang dipilih + simpan timestamp klik untuk aturan kunci > 1 bulan
     setInstallments((prev) =>
       prev.map((item) => {
         if (item.id !== inst.id) return item;
         const set = new Set(Array.isArray(item.paidMonths) ? item.paidMonths : []);
-        if (wasPaid) set.delete(ym);
-        else set.add(ym);
-        return { ...item, paidMonths: Array.from(set).sort() };
+        const nextTs = { ...(item.paidTimestamps && typeof item.paidTimestamps === 'object' ? item.paidTimestamps : {}) };
+        rowsToPay.forEach((r) => {
+          set.add(r.ym);
+          nextTs[r.ym] = nowIsoFull;
+        });
+        return { ...item, paidMonths: Array.from(set).sort(), paidTimestamps: nextTs };
       })
     );
 
-    if (!wasPaid) {
-      const todayIso = new Date().toISOString().slice(0, 10);
-      const txDate = todayIso.startsWith(ym)
-        ? todayIso
-        : `${ym}-${String(Math.min(28, inst.dueDay || 1)).padStart(2, '0')}`;
-      const termNum = overrideTerm != null ? overrideTerm : inst.monthIndex;
-      const isFloatingTerm = Boolean(inst.hasFloating && inst.fixedMonths > 0 && termNum > inst.fixedMonths);
-      const payAmt = overrideAmount != null
-        ? Number(overrideAmount)
-        : (isFloatingTerm ? Number(inst.computedFloatingMonthly || inst.monthlyAmount) : Number(inst.monthlyAmount)) || 0;
-      const rateTag = inst.hasFloating
-        ? (isFloatingTerm ? ` • Floating ${inst.floatingRatePct}%` : ` • Fixed ${inst.fixedRatePct}%`)
-        : '';
-      const txObj = {
-        id: `tx_inst_${inst.id}_${ym}`,
-        date: txDate,
-        merchant: `${inst.name}${inst.lender ? ` (${inst.lender})` : ''}`,
-        category: 'Cicilan / Paylater',
-        paymentMethod: 'Transfer Bank',
-        total: payAmt,
-        tax: 0,
-        service: 0,
-        notes: `Cicilan ke-${termNum}/${inst.totalTenor} (${formatMonthLabel(ym, isEn)})${rateTag}`,
-        status: 'confirmed',
-        items: [
+    // 2. Buat transaksi pengeluaran sesuai pilihan tanggal
+    // Jika pilih "bulan ini" dan lebih dari 1 bulan belum terceklist -> gabung sebagai 1 sum pengeluaran bulan ini
+    const newTxs = dateMode === 'current_month' && rowsToPay.length > 1
+      ? [
           {
-            name: `${inst.name} (${termNum}/${inst.totalTenor})`,
-            qty: 1,
-            price: payAmt,
-            amount: payAmt,
-            owner: 'Saya',
+            id: `tx_inst_${inst.id}_batch_${currentYm}_${rowsToPay[rowsToPay.length - 1].term}`,
+            date: todayIso,
+            merchant: `${inst.name}${inst.lender ? ` (${inst.lender})` : ''}`,
+            category: 'Cicilan / Paylater',
+            paymentMethod: 'Transfer Bank',
+            total: rowsToPay.reduce((s, r) => s + (Number(r.amount) || 0), 0),
+            tax: 0,
+            service: 0,
+            notes: `Akumulasi ${rowsToPay.length} cicilan (ke-${rowsToPay[0].term} s/d ke-${rowsToPay[rowsToPay.length - 1].term})`,
+            status: 'expense',
+            items: rowsToPay.map((r) => ({
+              name: `${inst.name} (ke-${r.term}/${inst.totalTenor} • ${formatMonthLabel(r.ym, isEn)})`,
+              qty: 1,
+              price: Number(r.amount) || 0,
+              amount: Number(r.amount) || 0,
+              owner: 'Saya',
+            })),
           },
-        ],
-      };
-
-      try {
-        const rawTx = localStorage.getItem('catatstruk_transactions_v1');
-        const prevTx = rawTx ? JSON.parse(rawTx) : [];
-        const list = Array.isArray(prevTx) ? prevTx.filter((x) => x?.id !== txObj.id) : [];
-        localStorage.setItem('catatstruk_transactions_v1', JSON.stringify([txObj, ...list]));
-      } catch { }
-
-      if (!isDemoSession()) {
-        try {
-          const authRaw = localStorage.getItem('catatstruk_auth_v1');
-          const auth = authRaw ? JSON.parse(authRaw) : null;
-          if (auth?.token) {
-            fetch('/api/transactions', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${auth.token}`,
+        ]
+      : rowsToPay.map((r) => {
+          const txDate = dateMode === 'current_month'
+            ? todayIso
+            : (todayIso.startsWith(r.ym)
+              ? todayIso
+              : `${r.ym}-${String(Math.min(28, inst.dueDay || 1)).padStart(2, '0')}`);
+          const rateTag = inst.hasBankInterest
+            ? (r.phase === 'flat' ? ` • Flat ${r.ratePct}%` : r.phase === 'floating' ? ` • Floating ${r.ratePct}%` : ` • Fixed ${r.ratePct}%`)
+            : '';
+          return {
+            id: `tx_inst_${inst.id}_${r.ym}`,
+            date: txDate,
+            merchant: `${inst.name}${inst.lender ? ` (${inst.lender})` : ''}`,
+            category: 'Cicilan / Paylater',
+            paymentMethod: 'Transfer Bank',
+            total: Number(r.amount) || 0,
+            tax: 0,
+            service: 0,
+            notes: `Cicilan ke-${r.term}/${inst.totalTenor} (${formatMonthLabel(r.ym, isEn)})${rateTag}`,
+            status: 'expense',
+            items: [
+              {
+                name: `${inst.name} (${r.term}/${inst.totalTenor})`,
+                qty: 1,
+                price: Number(r.amount) || 0,
+                amount: Number(r.amount) || 0,
+                owner: 'Saya',
               },
-              body: JSON.stringify({ transactions: [txObj] }),
-            }).catch(() => { });
-          }
-        } catch { }
-      }
+            ],
+          };
+        });
 
-      setSyncNotice(
-        isEn
-          ? `✅ "${inst.name}" (${formatRp(payAmt)}) marked paid and synced to Dashboard Expenses.`
-          : `✅ "${inst.name}" (${formatRp(payAmt)}) ditandai lunas bulan ini & otomatis tercatat ke Pengeluaran Beranda.`
-      );
-      setTimeout(() => setSyncNotice(''), 4500);
+    try {
+      const rawTx = localStorage.getItem('catatstruk_transactions_v1');
+      const prevTx = rawTx ? JSON.parse(rawTx) : [];
+      const newIds = new Set(newTxs.map((t) => t.id));
+      const list = Array.isArray(prevTx) ? prevTx.filter((x) => !newIds.has(x?.id)) : [];
+      localStorage.setItem('catatstruk_transactions_v1', JSON.stringify([...newTxs, ...list]));
+    } catch { }
+
+    if (!isDemoSession()) {
+      try {
+        const authRaw = localStorage.getItem('catatstruk_auth_v1');
+        const auth = authRaw ? JSON.parse(authRaw) : null;
+        if (auth?.token) {
+          fetch('/api/transactions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${auth.token}`,
+            },
+            body: JSON.stringify({ transactions: newTxs }),
+          }).catch(() => { });
+        }
+      } catch { }
     }
+
+    const totalPaidBatch = rowsToPay.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+    const modeLabel = dateMode === 'current_month'
+      ? (isEn ? `recorded in ${formatMonthLabel(currentYm, true)}` : `masuk pengeluaran ${formatMonthLabel(currentYm, false)}`)
+      : (isEn ? 'recorded in each billing month' : 'masuk sesuai bulan tagihan masing-masing');
+    setPendingPayChoice(null);
+    showFloatingNotice(
+      isEn
+        ? `✅ ${rowsToPay.length} term(s) of "${inst.name}" (${formatRp(totalPaidBatch)}) marked paid & ${modeLabel}.`
+        : `✅ ${rowsToPay.length} cicilan "${inst.name}" (${formatRp(totalPaidBatch)}) ditandai lunas & ${modeLabel}.`
+    );
+  };
+
+  const handleTogglePaidMonth = (inst, clickedRow) => {
+    const ym = clickedRow?.ym || selectedMonth;
+    const currentYm = new Date().toISOString().slice(0, 7);
+    const paidSet = new Set(Array.isArray(inst.paidMonths) ? inst.paidMonths : []);
+    const wasPaid = paidSet.has(ym);
+
+    // Validasi: hanya boleh klik bulan berjalan atau bulan yang sudah lewat
+    if (!wasPaid && ym > currentYm) {
+      showFloatingNotice(
+        isEn
+          ? `🔒 Only current month (${formatMonthLabel(currentYm, true)}) or past installments can be checked.`
+          : `🔒 Hanya bisa mencentang cicilan di bulan berjalan (${formatMonthLabel(currentYm, false)}) atau bulan yang sudah lewat.`
+      );
+      return;
+    }
+
+    if (wasPaid) {
+      if (isPaidRowLocked(inst, ym)) {
+        showFloatingNotice(
+          isEn
+            ? '🔒 This payment is locked (more than 1 month after being checked) and cannot be unchecked.'
+            : '🔒 Cicilan ini sudah lewat 1 bulan sejak dicentang sehingga terkunci permanen & tidak dapat di-uncheck.'
+        );
+        return;
+      }
+      setInstallments((prev) =>
+        prev.map((item) => {
+          if (item.id !== inst.id) return item;
+          const set = new Set(Array.isArray(item.paidMonths) ? item.paidMonths : []);
+          set.delete(ym);
+          const nextTs = { ...(item.paidTimestamps && typeof item.paidTimestamps === 'object' ? item.paidTimestamps : {}) };
+          delete nextTs[ym];
+          return { ...item, paidMonths: Array.from(set).sort(), paidTimestamps: nextTs };
+        })
+      );
+      return;
+    }
+
+    // Cascade: ikut sertakan semua cicilan di atasnya yang belum lunas
+    const allRows = Array.isArray(inst.schedule?.rows) ? inst.schedule.rows : [];
+    const rowsToPay = allRows.filter((r) => r.term <= clickedRow.term && !paidSet.has(r.ym));
+    setPendingPayChoice({
+      inst,
+      rowsToPay: rowsToPay.length > 0 ? rowsToPay : [clickedRow],
+      clickedRow,
+    });
   };
 
   if (!authReady) {
@@ -713,7 +843,6 @@ export default function InstallmentsPageView() {
           <button type="button" className="btn btn-primary" onClick={() => setShowAddForm((v) => !v)}>
             {showAddForm ? (isEn ? 'Close Form' : 'Tutup Form') : (isEn ? '+ Add Installment' : '+ Tambah Cicilan')}
           </button>
-          <Link href="/" className="btn btn-secondary route-back-desktop-only">{t.backDashboard}</Link>
         </div>
       </div>
 
@@ -758,15 +887,23 @@ export default function InstallmentsPageView() {
 
       {syncNotice && (
         <div
+          role="status"
+          aria-live="polite"
           style={{
-            marginBottom: '14px',
-            padding: '10px 14px',
-            borderRadius: '12px',
-            background: '#ecfdf5',
-            border: '1px solid #6ee7b7',
-            color: '#065f46',
-            fontSize: '0.84rem',
+            position: 'fixed',
+            right: '20px',
+            bottom: '22px',
+            zIndex: 90,
+            maxWidth: 'min(420px, calc(100vw - 32px))',
+            padding: '11px 15px',
+            borderRadius: '14px',
+            background: '#065f46',
+            border: '1px solid #34d399',
+            color: '#ecfdf5',
+            fontSize: '0.82rem',
             fontWeight: 600,
+            boxShadow: '0 14px 32px rgba(15, 23, 42, 0.22)',
+            pointerEvents: 'none',
           }}
         >
           {syncNotice}
@@ -1423,7 +1560,20 @@ export default function InstallmentsPageView() {
                         {activeInst.lender}
                       </span>
                     )}
-                    {activeInst.isFullyPaid && (
+                    {activeInst.isClosed ? (
+                      <span
+                        style={{
+                          fontSize: '0.72rem',
+                          fontWeight: 800,
+                          padding: '2px 9px',
+                          borderRadius: '999px',
+                          background: '#fef3c7',
+                          color: '#92400e',
+                        }}
+                      >
+                        🔒 {isEn ? `CLOSED (${formatMonthLabel(activeInst.closedAt, true)})` : `DITUTUP (${formatMonthLabel(activeInst.closedAt, false)})`}
+                      </span>
+                    ) : activeInst.isFullyPaid && (
                       <span
                         style={{
                           fontSize: '0.72rem',
@@ -1443,6 +1593,22 @@ export default function InstallmentsPageView() {
                     {isEn ? 'Start:' : 'Mulai:'} <strong>{formatMonthLabel(activeInst.startMonth, isEn)}</strong> •{' '}
                     {isEn ? 'Payoff:' : 'Estimasi Selesai:'} <strong style={{ color: 'var(--primary)' }}>{formatMonthLabel(activeInst.endMonth, isEn)}</strong>
                   </small>
+                  {activeInst.isClosed && activeInst.closeReason && (
+                    <div
+                      style={{
+                        marginTop: '6px',
+                        padding: '7px 10px',
+                        borderRadius: '9px',
+                        background: '#fffbeb',
+                        border: '1px solid #fcd34d',
+                        color: '#92400e',
+                        fontSize: '0.76rem',
+                        fontWeight: 600,
+                      }}
+                    >
+                      📝 {isEn ? 'Close Note:' : 'Catatan Penutupan:'} {activeInst.closeReason}
+                    </div>
+                  )}
                   {activeInst.interestType === 'annuity' && activeInst.floatingStartMonth && (
                     <small style={{ display: 'block', marginTop: '3px', fontSize: '0.76rem', color: '#b45309', fontWeight: 600 }}>
                       ⚡ {isEn ? 'Fixed' : 'Bunga Fixed'} {activeInst.fixedRatePct}% ({activeInst.fixedMonths} {isEn ? 'mos' : 'bln'}) → Floating {activeInst.floatingRatePct}% ({activeInst.floatingMonths} {isEn ? 'mos' : 'bln'}, {isEn ? 'starts' : 'mulai'} {formatMonthLabel(activeInst.floatingStartMonth, isEn)}: ~{formatRp(activeInst.computedFloatingMonthly)}/bln)
@@ -1455,19 +1621,20 @@ export default function InstallmentsPageView() {
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  className="btn btn-danger-outline"
-                  style={{ padding: '6px 12px', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                  onClick={() => {
-                    const remaining = installments.filter((x) => x.id !== activeInst.id);
-                    setInstallments(remaining);
-                    setActiveTabId(remaining[0]?.id || '');
-                  }}
-                >
-                  <TrashIcon size={14} />
-                  <span>{isEn ? 'Delete Installment' : 'Hapus Cicilan'}</span>
-                </button>
+                {!activeInst.isClosed && (
+                  <button
+                    type="button"
+                    className="btn btn-danger-outline"
+                    style={{ padding: '6px 12px', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                    onClick={() => {
+                      setCloseTargetInst(activeInst);
+                      setCloseReasonText('');
+                      setCloseConfirmStep(false);
+                    }}
+                  >
+                    <span>🔒 {isEn ? 'Close / Complete' : 'Tutup / Selesaikan'}</span>
+                  </button>
+                )}
               </div>
 
               {/* 4-Box Detail Metrics */}
@@ -1551,15 +1718,21 @@ export default function InstallmentsPageView() {
               </div>
 
               {/* Per-Month Checklist Rows */}
-              <div style={{ display: 'grid', gap: '8px', maxHeight: '420px', overflowY: 'auto', paddingRight: '2px' }}>
+              <div style={{ display: 'grid', gap: '8px', maxHeight: '420px', overflowY: 'auto', overflowAnchor: 'none', paddingRight: '2px' }}>
                 {filteredSchedule.length === 0 ? (
                   <p className="muted" style={{ margin: '8px 0', fontSize: '0.82rem', textAlign: 'center' }}>
                     {isEn ? 'No rows match this filter.' : 'Tidak ada jadwal pada filter ini.'}
                   </p>
                 ) : (
-                  filteredSchedule.map((row) => (
+                  filteredSchedule.map((row) => {
+                    const currentYmNow = new Date().toISOString().slice(0, 7);
+                    const isFutureRow = !row.isPaid && row.ym > currentYmNow;
+                    const isLockedPaid = row.isPaid && isPaidRowLocked(activeInst, row.ym);
+                    const isDisabledRow = activeInst.isClosed || isFutureRow || isLockedPaid;
+                    return (
                     <div
                       key={`${activeInst.id}_${row.ym}`}
+                      onClick={isDisabledRow ? () => handleTogglePaidMonth(activeInst, row) : undefined}
                       style={{
                         padding: '10px 12px',
                         borderRadius: '12px',
@@ -1569,6 +1742,7 @@ export default function InstallmentsPageView() {
                             ? 'rgba(13, 148, 136, 0.06)'
                             : 'var(--surface-alt)',
                         border: `1px solid ${row.isPaid ? 'rgba(16, 185, 129, 0.35)' : row.isCurrent ? 'var(--primary)' : 'var(--border)'}`,
+                        opacity: isDisabledRow ? 0.62 : 1,
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',
@@ -1576,12 +1750,13 @@ export default function InstallmentsPageView() {
                         flexWrap: 'wrap',
                       }}
                     >
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', flex: 1, minWidth: '180px' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: isDisabledRow ? 'not-allowed' : 'pointer', flex: 1, minWidth: '180px' }}>
                         <input
                           type="checkbox"
                           checked={row.isPaid}
-                          onChange={() => handleTogglePaidMonth(activeInst, row.ym, row.amount, row.term)}
-                          style={{ width: '18px', height: '18px', accentColor: 'var(--primary)', cursor: 'pointer' }}
+                          disabled={isDisabledRow}
+                          onChange={() => handleTogglePaidMonth(activeInst, row)}
+                          style={{ width: '18px', height: '18px', accentColor: 'var(--primary)', cursor: isDisabledRow ? 'not-allowed' : 'pointer' }}
                         />
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
@@ -1640,17 +1815,244 @@ export default function InstallmentsPageView() {
                         <strong style={{ fontSize: '0.9rem', display: 'block', color: row.isPaid ? '#059669' : 'var(--text)' }}>
                           {formatRp(row.amount)}
                         </strong>
-                        <span style={{ fontSize: '0.7rem', fontWeight: 700, color: row.isPaid ? '#059669' : '#d97706' }}>
-                          {row.isPaid
-                            ? (isEn ? '✓ Paid & Synced' : '✓ Lunas & Masuk Beranda')
-                            : (isEn ? 'Unpaid' : 'Belum Dibayar')}
+                        <span style={{ fontSize: '0.7rem', fontWeight: 700, color: isLockedPaid ? 'var(--muted)' : row.isPaid ? '#059669' : isFutureRow ? 'var(--muted)' : '#d97706' }}>
+                          {isLockedPaid
+                            ? (isEn ? '🔒 Locked (Paid > 1 mo)' : '🔒 Terkunci (Lunas > 1 bln)')
+                            : row.isPaid
+                              ? (isEn ? '✓ Paid & Synced' : '✓ Lunas & Masuk Beranda')
+                              : isFutureRow
+                                ? (isEn ? '🔒 Not Due Yet' : '🔒 Belum Jatuh Tempo')
+                                : (isEn ? 'Unpaid' : 'Belum Dibayar')}
                         </span>
                       </div>
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </section>
+          </div>
+        );
+      })()}
+
+      {/* Modal Konfirmasi Tutup / Selesaikan Cicilan (2 Tahap, Tanpa Hapus Permanen) */}
+      {closeTargetInst && (() => {
+        const currentYmNow = new Date().toISOString().slice(0, 7);
+        const quickReasons = isEn
+          ? ['Early Payoff', 'Paid by Someone Else / Takeover', 'Default / Restructured', 'Wrong Input']
+          : ['Pelunasan Dipercepat', 'Dilunasi Orang Lain / Over Kredit', 'Gagal Bayar / Restrukturisasi', 'Salah Input'];
+        const closeModalReset = () => {
+          setCloseTargetInst(null);
+          setCloseConfirmStep(false);
+        };
+        return (
+          <div className="modal modal-center" role="dialog" aria-modal="true" aria-labelledby="inst-close-title">
+            <div className="modal-backdrop" onClick={closeModalReset}></div>
+            <div className="modal-sheet" style={{ maxWidth: '460px' }}>
+              <div className="modal-header">
+                <h3 id="inst-close-title" style={{ margin: 0 }}>
+                  {closeConfirmStep
+                    ? (isEn ? '⚠️ Final Confirmation' : '⚠️ Konfirmasi Akhir Penutupan')
+                    : (isEn ? '🔒 Close / Complete Installment' : '🔒 Tutup / Selesaikan Cicilan')}
+                </h3>
+                <button type="button" className="icon-btn" onClick={closeModalReset} aria-label="Tutup">
+                  &times;
+                </button>
+              </div>
+
+              {!closeConfirmStep ? (
+                <>
+                  <div className="modal-body" style={{ display: 'grid', gap: '12px' }}>
+                    <p style={{ margin: 0, fontSize: '0.84rem', lineHeight: 1.5 }}>
+                      {isEn
+                        ? <>Closing <strong>{closeTargetInst.name}</strong> stops it as of <strong>{formatMonthLabel(currentYmNow, true)}</strong> while keeping its past payment history intact.</>
+                        : <>Menutup <strong>{closeTargetInst.name}</strong> akan menghentikan tagihan per <strong>{formatMonthLabel(currentYmNow, false)}</strong> tanpa menghapus histori pembayaran sebelumnya.</>}
+                    </p>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {quickReasons.map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          className={closeReasonText === r ? 'btn btn-primary' : 'btn btn-secondary'}
+                          style={{ padding: '4px 10px', fontSize: '0.74rem' }}
+                          onClick={() => setCloseReasonText(r)}
+                        >
+                          {r}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="field" style={{ margin: 0 }}>
+                      <label>{isEn ? 'Closing Reason / Notes *' : 'Alasan / Catatan Penutupan *'}</label>
+                      <input
+                        type="text"
+                        value={closeReasonText}
+                        onChange={(e) => setCloseReasonText(e.target.value)}
+                        placeholder={isEn ? 'e.g. Paid off early, taken over by family, default...' : 'cth: Pelunasan dipercepat, dilunasi orang lain, gagal bayar...'}
+                        autoFocus
+                      />
+                    </div>
+                  </div>
+                  <div className="modal-footer" style={{ justifyContent: 'flex-end', gap: '8px' }}>
+                    <button type="button" className="btn btn-ghost" onClick={closeModalReset}>
+                      {isEn ? 'Cancel' : 'Batal'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!closeReasonText.trim()}
+                      onClick={() => {
+                        if (!closeReasonText.trim()) return;
+                        setCloseConfirmStep(true);
+                      }}
+                    >
+                      🔒 {isEn ? 'Close Installment' : 'Tutup Cicilan'}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="modal-body" style={{ display: 'grid', gap: '12px' }}>
+                    <div
+                      style={{
+                        padding: '12px 14px',
+                        borderRadius: '12px',
+                        background: '#fffbeb',
+                        border: '1px solid #fcd34d',
+                        color: '#92400e',
+                        fontSize: '0.84rem',
+                        lineHeight: 1.5,
+                        display: 'grid',
+                        gap: '6px',
+                      }}
+                    >
+                      <strong>
+                        {isEn
+                          ? `Are you sure you want to close "${closeTargetInst.name}" as of ${formatMonthLabel(currentYmNow, true)}?`
+                          : `Yakin ingin menutup cicilan "${closeTargetInst.name}" per ${formatMonthLabel(currentYmNow, false)}?`}
+                      </strong>
+                      <span>
+                        📝 {isEn ? 'Note:' : 'Catatan:'} <strong>{closeReasonText.trim()}</strong>
+                      </span>
+                      <small style={{ opacity: 0.9 }}>
+                        {isEn
+                          ? 'Once closed, this installment will be locked permanently (history remains saved, future bills stop).'
+                          : 'Setelah ditutup, status cicilan akan terkunci permanen (histori tetap tersimpan dan tagihan selanjutnya dihentikan).'}
+                      </small>
+                    </div>
+                  </div>
+                  <div className="modal-footer" style={{ justifyContent: 'space-between', gap: '8px' }}>
+                    <button type="button" className="btn btn-secondary" onClick={() => setCloseConfirmStep(false)}>
+                      ← {isEn ? 'Back' : 'Kembali'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => {
+                        const reason = closeReasonText.trim();
+                        if (!reason) return;
+                        setInstallments((prev) =>
+                          prev.map((item) =>
+                            item.id === closeTargetInst.id
+                              ? { ...item, isClosed: true, closedAt: currentYmNow, closeReason: reason }
+                              : item
+                          )
+                        );
+                        closeModalReset();
+                        showFloatingNotice(
+                          isEn
+                            ? `🔒 "${closeTargetInst.name}" closed as of ${formatMonthLabel(currentYmNow, true)}.`
+                            : `🔒 "${closeTargetInst.name}" ditutup s/d ${formatMonthLabel(currentYmNow, false)} (histori tetap tersimpan).`
+                        );
+                      }}
+                    >
+                      ✅ {isEn ? 'Yes, Close Now' : 'Ya, Tutup Sekarang'}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal Pilihan Pencatatan Pengeluaran saat Centang Cicilan */}
+      {pendingPayChoice && (() => {
+        const { inst, rowsToPay } = pendingPayChoice;
+        const currentYmNow = new Date().toISOString().slice(0, 7);
+        const totalBatch = rowsToPay.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+        const firstRow = rowsToPay[0];
+        const lastRow = rowsToPay[rowsToPay.length - 1];
+        return (
+          <div className="modal modal-center" role="dialog" aria-modal="true" aria-labelledby="inst-pay-choice-title">
+            <div className="modal-backdrop" onClick={() => setPendingPayChoice(null)}></div>
+            <div className="modal-sheet" style={{ maxWidth: '460px' }}>
+              <div className="modal-header">
+                <h3 id="inst-pay-choice-title" style={{ margin: 0 }}>
+                  ✅ {isEn ? 'Confirm Installment Payment' : 'Konfirmasi Pembayaran Cicilan'}
+                </h3>
+                <button type="button" className="icon-btn" onClick={() => setPendingPayChoice(null)} aria-label="Tutup">
+                  &times;
+                </button>
+              </div>
+              <div className="modal-body" style={{ display: 'grid', gap: '12px' }}>
+                <div style={{ padding: '10px 12px', borderRadius: '12px', background: 'var(--surface-alt)', border: '1px solid var(--border)', display: 'grid', gap: '4px' }}>
+                  <strong style={{ fontSize: '0.9rem' }}>{inst.name}</strong>
+                  <span style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>
+                    {rowsToPay.length > 1
+                      ? (isEn
+                        ? `Terms #${firstRow.term}–#${lastRow.term} (${formatMonthLabel(firstRow.ym, true)} – ${formatMonthLabel(lastRow.ym, true)}) — ${rowsToPay.length} months will be checked together`
+                        : `Cicilan ke-${firstRow.term} s/d ke-${lastRow.term} (${formatMonthLabel(firstRow.ym, false)} – ${formatMonthLabel(lastRow.ym, false)}) — ${rowsToPay.length} bulan ikut dicentang sekaligus`)
+                      : (isEn
+                        ? `Term #${firstRow.term} • ${formatMonthLabel(firstRow.ym, true)}`
+                        : `Cicilan ke-${firstRow.term} • ${formatMonthLabel(firstRow.ym, false)}`)}
+                  </span>
+                  <strong style={{ fontSize: '1.05rem', color: 'var(--primary)', marginTop: '2px' }}>
+                    Total: {formatRp(totalBatch)}
+                  </strong>
+                </div>
+
+                <p style={{ margin: 0, fontSize: '0.84rem', fontWeight: 600 }}>
+                  {isEn ? 'Where should this expense be recorded?' : 'Ingin dicatat ke pengeluaran bulan mana?'}
+                </p>
+
+                <div style={{ display: 'grid', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ textAlign: 'left', padding: '11px 14px', display: 'grid', gap: '2px', height: 'auto' }}
+                    onClick={() => handleConfirmPayment('billing_month')}
+                  >
+                    <strong>📅 {isEn ? 'Record in each billing month' : 'Sesuai bulan tagihan masing-masing'}</strong>
+                    <small style={{ opacity: 0.88, fontWeight: 500, fontSize: '0.75rem' }}>
+                      {isEn
+                        ? 'Each installment is logged under its original due month.'
+                        : 'Setiap cicilan dicatat pada bulan tagihannya masing-masing.'}
+                    </small>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ textAlign: 'left', padding: '11px 14px', display: 'grid', gap: '2px', height: 'auto' }}
+                    onClick={() => handleConfirmPayment('current_month')}
+                  >
+                    <strong>🗓️ {isEn ? `Record all in current month (${formatMonthLabel(currentYmNow, true)})` : `Masuk pengeluaran bulan ini (${formatMonthLabel(currentYmNow, false)})`}</strong>
+                    <small className="muted" style={{ fontWeight: 500, fontSize: '0.75rem' }}>
+                      {isEn
+                        ? 'All selected terms are logged on today’s date in Dashboard.'
+                        : 'Semua cicilan terpilih langsung tercatat di tanggal hari ini.'}
+                    </small>
+                  </button>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-ghost" onClick={() => setPendingPayChoice(null)}>
+                  {isEn ? 'Cancel' : 'Batal'}
+                </button>
+              </div>
+            </div>
           </div>
         );
       })()}
