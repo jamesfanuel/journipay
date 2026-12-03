@@ -289,9 +289,11 @@ export default function WalletsPageView() {
       .reduce((s, tx) => s + (Number(tx.total) || 0), 0);
   }, [allTransactions, selectedYm]);
 
-  // Hitung status tiap dompet untuk bulan terpilih (termasuk sisa dana terbawa otomatis dari bulan sebelumnya)
-  const periodWallets = useMemo(() => {
-    return (wallets || []).map((w) => {
+  // Hitung status tiap dompet untuk bulan terpilih + sisa cutoff bulan sebelumnya (masuk pemasukan, belum dibagi ke dompet)
+  const { periodWallets, cutoffCarryOver } = useMemo(() => {
+    let totalPrevCutoffRemaining = 0;
+
+    const mapped = (wallets || []).map((w) => {
       const rawEntries = Array.isArray(w.entries) ? w.entries : [];
       const normEntries = rawEntries.map((ent) => {
         const entMonth = String(ent.month || ent.date || '').slice(0, 7) || currentYmNow;
@@ -304,69 +306,49 @@ export default function WalletsPageView() {
       const baseAllocated = Math.max(0, Number(w.allocated) || 0);
       const baseUsed = Math.max(0, Number(w.used) || 0);
 
-      let carryOver = 0;
-      let monthTopUp = 0;
-      let monthSpend = 0;
+      // 1. Hitung sisa saldo dompet ini di tanggal cutoff bulan sebelumnya (prevYm)
+      const prevEntriesTopUp = normEntries
+        .filter((e) => e.entMonth === cutoffMeta.prevYm && e.mode === 'topup')
+        .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      const prevEntriesSpend = normEntries
+        .filter((e) => e.entMonth === cutoffMeta.prevYm && e.mode === 'spend')
+        .reduce((s, e) => s + (Number(e.amount) || 0), 0);
 
-      if (selectedYm > currentYmNow) {
-        // Bulan mendatang: sisa saldo bulan ini otomatis terbawa sebagai pemasukan awal bulan berikutnya
-        const currentRemaining = Math.max(0, baseAllocated - baseUsed);
-        const futurePriorTopUp = normEntries
-          .filter((e) => e.entMonth > currentYmNow && e.entMonth < selectedYm && e.mode === 'topup')
-          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-        const futurePriorSpend = normEntries
-          .filter((e) => e.entMonth > currentYmNow && e.entMonth < selectedYm && e.mode === 'spend')
-          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-        carryOver = Math.max(0, currentRemaining + futurePriorTopUp - futurePriorSpend);
-        monthTopUp = normEntries
-          .filter((e) => e.entMonth === selectedYm && e.mode === 'topup')
-          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-        monthSpend = normEntries
-          .filter((e) => e.entMonth === selectedYm && e.mode === 'spend')
-          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-      } else if (selectedYm === currentYmNow) {
-        const priorTopUp = normEntries
-          .filter((e) => e.entMonth < selectedYm && e.mode === 'topup')
-          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-        const priorSpend = normEntries
-          .filter((e) => e.entMonth < selectedYm && e.mode === 'spend')
-          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-        carryOver = Math.max(0, priorTopUp - priorSpend);
-        const thisMonthEntriesTopUp = normEntries
-          .filter((e) => e.entMonth === selectedYm && e.mode === 'topup')
-          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-        const thisMonthEntriesSpend = normEntries
-          .filter((e) => e.entMonth === selectedYm && e.mode === 'spend')
-          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-        monthTopUp = Math.max(0, baseAllocated - carryOver, thisMonthEntriesTopUp);
-        monthSpend = Math.max(baseUsed, thisMonthEntriesSpend);
-      } else {
-        const priorTopUp = normEntries
-          .filter((e) => e.entMonth < selectedYm && e.mode === 'topup')
-          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-        const priorSpend = normEntries
-          .filter((e) => e.entMonth < selectedYm && e.mode === 'spend')
-          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-        carryOver = Math.max(0, priorTopUp - priorSpend);
-        monthTopUp = normEntries
-          .filter((e) => e.entMonth === selectedYm && e.mode === 'topup')
-          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-        monthSpend = normEntries
-          .filter((e) => e.entMonth === selectedYm && e.mode === 'spend')
-          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-      }
+      const prevAlloc = cutoffMeta.prevYm === currentYmNow
+        ? Math.max(baseAllocated, prevEntriesTopUp)
+        : prevEntriesTopUp;
+      const prevSpend = cutoffMeta.prevYm === currentYmNow
+        ? Math.max(baseUsed, prevEntriesSpend)
+        : prevEntriesSpend;
+      totalPrevCutoffRemaining += Math.max(0, prevAlloc - prevSpend);
+
+      // 2. Hitung alokasi & pemakaian dompet ini khusus di bulan terpilih (fresh per bulan; carry-over masuk ke pemasukan global)
+      const selEntriesTopUp = normEntries
+        .filter((e) => e.entMonth === selectedYm && e.mode === 'topup')
+        .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      const selEntriesSpend = normEntries
+        .filter((e) => e.entMonth === selectedYm && e.mode === 'spend')
+        .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+
+      const monthTopUp = selectedYm === currentYmNow
+        ? Math.max(baseAllocated, selEntriesTopUp)
+        : selEntriesTopUp;
+      const monthSpend = selectedYm === currentYmNow
+        ? Math.max(baseUsed, selEntriesSpend)
+        : selEntriesSpend;
 
       return {
         ...w,
-        allocated: carryOver + monthTopUp,
+        allocated: monthTopUp,
         used: monthSpend,
-        carryOver,
         monthTopUp,
         monthSpend,
         periodEntries: normEntries.filter((e) => e.entMonth === selectedYm),
       };
     });
-  }, [wallets, selectedYm, currentYmNow]);
+
+    return { periodWallets: mapped, cutoffCarryOver: totalPrevCutoffRemaining };
+  }, [wallets, selectedYm, currentYmNow, cutoffMeta.prevYm]);
 
   const activeWallet = useMemo(
     () => periodWallets.find((w) => w.id === activeWalletId) || periodWallets[0] || null,
@@ -376,20 +358,27 @@ export default function WalletsPageView() {
   const walletSummary = useMemo(() => {
     let totalAllocated = 0;
     let totalUsed = 0;
-    let totalCarryOver = 0;
-    let totalNewMonthAlloc = 0;
     (periodWallets || []).forEach((w) => {
       totalAllocated += Math.max(0, Number(w.allocated) || 0);
       totalUsed += Math.max(0, Number(w.used) || 0);
-      totalCarryOver += Math.max(0, Number(w.carryOver) || 0);
-      totalNewMonthAlloc += Math.max(0, Number(w.monthTopUp) || 0);
     });
     const totalRemaining = Math.max(0, totalAllocated - totalUsed);
-    const totalIncome = (Number(monthlySalary) || 0) + (Number(sideIncome) || 0);
+    const baseIncome = (Number(monthlySalary) || 0) + (Number(sideIncome) || 0);
+    // Sisa saldo dompet pada cutoff akhir bulan lalu otomatis masuk sebagai pemasukan bulan ini (belum dibagi ke dompet)
+    const totalIncome = baseIncome + cutoffCarryOver;
     const totalCommitted = (Number(activeInstallmentDue) || 0) + (Number(runningExpenseThisMonth) || 0);
-    const unallocatedSalary = totalIncome - totalCommitted - totalNewMonthAlloc;
-    return { totalAllocated, totalUsed, totalRemaining, totalCarryOver, totalIncome, totalCommitted, unallocatedSalary };
-  }, [periodWallets, monthlySalary, sideIncome, activeInstallmentDue, runningExpenseThisMonth]);
+    const unallocatedSalary = totalIncome - totalCommitted - totalAllocated;
+    return {
+      totalAllocated,
+      totalUsed,
+      totalRemaining,
+      cutoffCarryOver,
+      baseIncome,
+      totalIncome,
+      totalCommitted,
+      unallocatedSalary,
+    };
+  }, [periodWallets, cutoffCarryOver, monthlySalary, sideIncome, activeInstallmentDue, runningExpenseThisMonth]);
 
   const selectWallet = (id, index) => {
     setActiveWalletId(id);
@@ -428,15 +417,28 @@ export default function WalletsPageView() {
       );
       return;
     }
+    const nowObj = new Date();
+    const todayIso = nowObj.toISOString().slice(0, 10);
+    const entryDate = selectedYm === currentYmNow ? todayIso : `${selectedYm}-01`;
+    const initialEntry = {
+      id: `we_${Date.now()}`,
+      mode: 'topup',
+      amount: allocNum,
+      category: '',
+      note: isEn ? 'Initial allocation' : 'Alokasi awal',
+      date: entryDate,
+      month: selectedYm,
+      at: nowObj.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+    };
     const newWallet = {
       id: `wallet_${Date.now()}`,
       name: resolvedName,
       owner: ownerUsername === '__self__' ? username : (ownerUsername === '__manual__' ? '' : ownerUsername),
       role: ownerRole,
-      allocated: allocNum,
+      allocated: selectedYm === currentYmNow ? allocNum : 0,
       used: 0,
       note: walletNote.trim(),
-      entries: [],
+      entries: [initialEntry],
     };
     setWallets((prev) => [newWallet, ...prev]);
     setActiveWalletId(newWallet.id);
@@ -499,10 +501,14 @@ export default function WalletsPageView() {
       prev.map((w) => {
         if (w.id !== activeWallet.id) return w;
         const prevEntries = Array.isArray(w.entries) ? w.entries : [];
-        if (mode === 'spend') {
-          return { ...w, used: (Number(w.used) || 0) + amt, entries: [entry, ...prevEntries].slice(0, 60) };
+        const nextEntries = [entry, ...prevEntries].slice(0, 80);
+        if (selectedYm !== currentYmNow) {
+          return { ...w, entries: nextEntries };
         }
-        return { ...w, allocated: (Number(w.allocated) || 0) + amt, entries: [entry, ...prevEntries].slice(0, 60) };
+        if (mode === 'spend') {
+          return { ...w, used: (Number(w.used) || 0) + amt, entries: nextEntries };
+        }
+        return { ...w, allocated: (Number(w.allocated) || 0) + amt, entries: nextEntries };
       })
     );
 
@@ -626,8 +632,13 @@ export default function WalletsPageView() {
           <div style={{ fontSize: '1.8rem', fontWeight: 800, marginTop: '2px', letterSpacing: '-0.02em' }}>
             {formatRp(walletSummary.totalRemaining)}
           </div>
+          <div style={{ fontSize: '0.72rem', opacity: 0.84, marginTop: '3px', fontWeight: 600 }}>
+            {isEn
+              ? `Cutoff ${cutoffMeta.curCutoffEn} → leftover automatically carries over to next month's income`
+              : `Cutoff ${cutoffMeta.curCutoffId} → sisa saldo otomatis masuk pemasukan bulan berikutnya`}
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center', position: 'relative', zIndex: 1 }}>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', position: 'relative', zIndex: 1 }}>
           <div className="wallet-hero-stat-pill is-allocated">
             <span style={{ fontSize: '0.72rem', display: 'flex', alignItems: 'center', gap: '5px', color: '#e0f2fe', fontWeight: 700 }}>
               <span style={{ width: '7px', height: '7px', borderRadius: '999px', background: '#7dd3fc', display: 'inline-block' }} />
@@ -642,6 +653,25 @@ export default function WalletsPageView() {
             </span>
             <strong style={{ color: '#fef3c7' }}>{formatRp(walletSummary.totalUsed)}</strong>
           </div>
+          {walletSummary.cutoffCarryOver > 0 && (
+            <div
+              className="wallet-hero-stat-pill"
+              style={{
+                background: 'rgba(16, 185, 129, 0.24)',
+                border: '1px solid rgba(167, 243, 208, 0.5)',
+              }}
+              title={
+                isEn
+                  ? `Remaining wallet balance at ${cutoffMeta.prevCutoffEn} cutoff automatically added to this month's available income (not yet split into wallets)`
+                  : `Sisa saldo dompet pada cutoff ${cutoffMeta.prevCutoffId} otomatis masuk sebagai pemasukan bulan ini (belum dibagi ke dompet masing-masing)`
+              }
+            >
+              <span style={{ fontSize: '0.72rem', display: 'flex', alignItems: 'center', gap: '5px', color: '#d1fae5', fontWeight: 700 }}>
+                🔄 {isEn ? `Carry-Over (${cutoffMeta.prevCutoffEn})` : `Carry-Over (${cutoffMeta.prevCutoffId})`}
+              </span>
+              <strong style={{ color: '#ffffff' }}>+{formatRp(walletSummary.cutoffCarryOver)}</strong>
+            </div>
+          )}
           <span
             style={{
               padding: '8px 14px',
@@ -654,13 +684,13 @@ export default function WalletsPageView() {
             }}
             title={
               isEn
-                ? `Income ${formatRp(walletSummary.totalIncome)} − Installments ${formatRp(activeInstallmentDue)} − Running Expenses ${formatRp(runningExpenseThisMonth)} − Wallets ${formatRp(walletSummary.totalAllocated)}`
-                : `Pemasukan ${formatRp(walletSummary.totalIncome)} − Cicilan ${formatRp(activeInstallmentDue)} − Biaya Berjalan ${formatRp(runningExpenseThisMonth)} − Alokasi Dompet ${formatRp(walletSummary.totalAllocated)}`
+                ? `Salary ${formatRp(walletSummary.baseIncome)} + Carry-Over ${formatRp(walletSummary.cutoffCarryOver)} − Installments ${formatRp(activeInstallmentDue)} − Running Expenses ${formatRp(runningExpenseThisMonth)} − Wallets ${formatRp(walletSummary.totalAllocated)}`
+                : `Gaji ${formatRp(walletSummary.baseIncome)} + Carry-Over ${formatRp(walletSummary.cutoffCarryOver)} − Cicilan ${formatRp(activeInstallmentDue)} − Biaya Berjalan ${formatRp(runningExpenseThisMonth)} − Alokasi Dompet ${formatRp(walletSummary.totalAllocated)}`
             }
           >
             {walletSummary.unallocatedSalary < 0
               ? (isEn ? `Over Salary: ${formatRp(Math.abs(walletSummary.unallocatedSalary))}` : `Melebihi Sisa Gaji: ${formatRp(Math.abs(walletSummary.unallocatedSalary))}`)
-              : (isEn ? `Available Salary Left: ${formatRp(walletSummary.unallocatedSalary)}` : `Sisa Gaji Tersedia: ${formatRp(walletSummary.unallocatedSalary)}`)}
+              : (isEn ? `Available Income Left: ${formatRp(walletSummary.unallocatedSalary)}` : `Sisa Dana Tersedia: ${formatRp(walletSummary.unallocatedSalary)}`)}
           </span>
         </div>
       </div>
@@ -956,7 +986,16 @@ export default function WalletsPageView() {
                       style={{ padding: '6px 12px', fontSize: '0.78rem' }}
                       onClick={() =>
                         setWallets((prev) =>
-                          prev.map((item) => (item.id === activeWallet.id ? { ...item, used: 0, entries: [] } : item))
+                          prev.map((item) => {
+                            if (item.id !== activeWallet.id) return item;
+                            const keptEntries = (Array.isArray(item.entries) ? item.entries : []).filter((ent) => {
+                              const entYm = String(ent.month || ent.date || '').slice(0, 7) || currentYmNow;
+                              return entYm !== selectedYm;
+                            });
+                            return selectedYm === currentYmNow
+                              ? { ...item, used: 0, entries: keptEntries }
+                              : { ...item, entries: keptEntries };
+                          })
                         )
                       }
                     >
@@ -1066,8 +1105,7 @@ export default function WalletsPageView() {
               {/* Monthly Activity History inside Active Wallet (Filtered by Top Year + Month) */}
               {(() => {
                 const filteredEntries = Array.isArray(activeWallet.periodEntries) ? activeWallet.periodEntries : [];
-                const carryOverAmt = Math.max(0, Number(activeWallet.carryOver) || 0);
-                const sumTopUp = carryOverAmt + filteredEntries.filter((e) => e.mode === 'topup').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+                const sumTopUp = filteredEntries.filter((e) => e.mode === 'topup').reduce((s, e) => s + (Number(e.amount) || 0), 0);
                 const sumSpend = filteredEntries.filter((e) => e.mode === 'spend').reduce((s, e) => s + (Number(e.amount) || 0), 0);
                 return (
                   <div style={{ display: 'grid', gap: '8px' }}>
@@ -1085,34 +1123,12 @@ export default function WalletsPageView() {
                       </div>
                     </div>
 
-                    {carryOverAmt === 0 && filteredEntries.length === 0 ? (
+                    {filteredEntries.length === 0 ? (
                       <p className="muted" style={{ margin: 0, fontSize: '0.8rem' }}>
                         {isEn ? 'No activity recorded for this month yet.' : 'Belum ada catatan pemakaian pada bulan ini.'}
                       </p>
                     ) : (
                       <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '6px', maxHeight: '220px', overflowY: 'auto' }}>
-                        {carryOverAmt > 0 && (
-                          <li
-                            style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              gap: '8px',
-                              fontSize: '0.82rem',
-                              padding: '8px 10px',
-                              borderRadius: '10px',
-                              background: 'rgba(16, 185, 129, 0.1)',
-                              border: '1px solid rgba(16, 185, 129, 0.28)',
-                            }}
-                          >
-                            <span>
-                              <strong>🔄 {isEn ? 'Carried Over from Previous Month' : 'Sisa Terbawa dari Bulan Sebelumnya'}</strong>
-                            </span>
-                            <strong style={{ color: '#047857', whiteSpace: 'nowrap' }}>
-                              +{formatRp(carryOverAmt)}
-                            </strong>
-                          </li>
-                        )}
                         {filteredEntries.map((ent) => (
                           <li
                             key={ent.id}
