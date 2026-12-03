@@ -1,5 +1,6 @@
-import SocialPageView from '@/components/pages/SocialPageView';
+import { redirect } from 'next/navigation';
 
-export default function SocialRoutePage() {
-  return <SocialPageView />;
+// Fitur Jelajah Kuliner (Social Journal) di-hold sementara
+export default function SocialPage() {
+  redirect('/');
 }

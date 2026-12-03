@@ -5,13 +5,17 @@ import Link from 'next/link';
 import AppNavigation from '@/components/AppNavigation';
 import CustomSelect from '@/components/CustomSelect';
 import LoadingOverlay from '@/components/LoadingOverlay';
+import { TrashIcon } from '@/components/AppIcons';
+import InfoCallout from '@/components/InfoCallout';
 import { I18N, getSavedLang } from '@/lib/i18n';
+import { CurrencyHelper, formatRp as formatRupiah, formatRupiahInput } from '@/lib/currency';
 import {
   isDemoSession,
   DEMO_USER,
   DEMO_FRIENDS,
   DEMO_TRANSACTIONS,
   DEMO_SOCIAL_POSTS,
+  startVisitorImpressionTracker,
 } from '@/lib/demo-data';
 
 const SOCIAL_POSTS_KEY = 'catatstruk_social_posts_v1';
@@ -168,10 +172,6 @@ const SAMPLE_COMMUNITY_POSTS = [
   },
 ];
 
-function formatRupiah(num) {
-  return 'Rp ' + Math.max(0, Math.round(Number(num) || 0)).toLocaleString('id-ID');
-}
-
 function parseLatLng(str) {
   const m = String(str || '').match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
   if (!m) return null;
@@ -253,6 +253,11 @@ export default function SocialPage() {
             };
           });
           setUserPosts(hydratedDemoPosts);
+          startVisitorImpressionTracker({
+            isDemo: true,
+            path: window.location.pathname || '/social',
+            visitorLabel: 'Demo Guest',
+          });
           return;
         }
         if (auth?.user?.username) setCurrentUsername(auth.user.username);
@@ -326,7 +331,7 @@ export default function SocialPage() {
         if (sp.get('items')) setDraftMenu(sp.get('items'));
         if (sp.get('total')) {
           const num = Math.max(0, Number(sp.get('total')) || 0);
-          if (num > 0) setDraftPrice(num.toLocaleString('id-ID'));
+          if (num > 0) setDraftPrice(formatRupiahInput(num));
         }
         if (sp.get('category')) setDraftCat(mapReceiptCategoryToSocial(sp.get('category')));
         if (sp.get('location')) setDraftLoc(sp.get('location'));
@@ -593,13 +598,13 @@ export default function SocialPage() {
           >
             {showComposer ? ui.closeBtn : ui.postBtn}
           </button>
-          <Link href={isDemoSession() ? '/demo' : '/'} className="btn btn-secondary">{t.backDashboard}</Link>
+          <Link href={isDemoSession() ? '/demo' : '/'} className="btn btn-secondary route-back-desktop-only">{t.backDashboard}</Link>
         </div>
       </div>
 
-      <div className="card" style={{ padding: '10px 14px', fontSize: '0.8rem', color: 'var(--text-muted)', background: 'rgba(15, 118, 110, 0.05)', borderColor: 'rgba(15, 118, 110, 0.2)' }}>
+      <InfoCallout variant="info" title={lang === 'id' ? 'Panduan Privasi' : 'Privacy Guide'}>
         {ui.privacyGuide}
-      </div>
+      </InfoCallout>
 
       {postToast && (
         <div className="card" style={{ padding: '12px 16px', background: 'rgba(15, 118, 110, 0.1)', borderColor: 'var(--primary)', color: 'var(--primary)', fontWeight: 700, fontSize: '0.88rem' }}>
@@ -649,10 +654,7 @@ export default function SocialPage() {
                   type="text"
                   inputMode="numeric"
                   value={draftPrice}
-                  onChange={(e) => {
-                    const num = Math.max(0, parseInt(e.target.value.replace(/[^\d]/g, ''), 10) || 0);
-                    setDraftPrice(num > 0 ? num.toLocaleString('id-ID') : '');
-                  }}
+                  onChange={(e) => setDraftPrice(formatRupiahInput(e.target.value))}
                   placeholder="35.000"
                 />
               </div>
@@ -946,11 +948,11 @@ export default function SocialPage() {
                     {r.isUserPost && (
                       <button
                         type="button"
-                        className="ig-icon-action"
+                        className="ig-icon-action app-icon-btn is-delete"
                         onClick={() => handleDeleteUserPost(r.id)}
                         title={lang === 'en' ? 'Delete' : 'Hapus'}
                       >
-                        🗑️
+                        <TrashIcon size={16} />
                       </button>
                     )}
                   </div>

@@ -287,3 +287,91 @@ GRANT USAGE, SELECT ON SEQUENCE public.visitor_logs_id_seq TO service_role;
 --   ('premium', 'premium@example.com', '123456', '9999-01-01', ''),
 --   ('demo', 'demo@example.com', '123456', NULL, '')
 -- ON CONFLICT (username) DO NOTHING;
+
+-- Tabel Rencana Keuangan, Rasio Alokasi, Target Itinerary & Kepemilikan Aset per user
+CREATE TABLE IF NOT EXISTS financial_plans (
+  id BIGSERIAL PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  birth_date TEXT DEFAULT '',
+  monthly_salary BIGINT DEFAULT 0,
+  side_income BIGINT DEFAULT 0,
+  monthly_installment BIGINT DEFAULT 0,
+  monthly_offering BIGINT DEFAULT 0,
+  target_saving_pct NUMERIC(5,2) DEFAULT 10,
+  cap_needs_pct NUMERIC(5,2) DEFAULT 50,
+  cap_debt_pct NUMERIC(5,2) DEFAULT 30,
+  cap_reward_pct NUMERIC(5,2) DEFAULT 10,
+  cap_offering_pct NUMERIC(5,2) DEFAULT 0,
+  planned_max_budget BIGINT DEFAULT 0,
+  dream_house_price BIGINT DEFAULT 0,
+  dream_house_tenor_months INTEGER DEFAULT 180,
+  dream_car_price BIGINT DEFAULT 0,
+  dream_car_tenor_months INTEGER DEFAULT 60,
+  children_count INTEGER DEFAULT 0,
+  school_cost_per_child BIGINT DEFAULT 0,
+  future_living_monthly BIGINT DEFAULT 0,
+  target_age INTEGER DEFAULT 40,
+  future_target_year INTEGER DEFAULT 2031,
+  wedding_budget BIGINT DEFAULT 0,
+  dream_custom_items JSONB DEFAULT '[]'::jsonb,
+  tx_overrides JSONB DEFAULT '{}'::jsonb,
+  itinerary_targets JSONB DEFAULT '{}'::jsonb,
+  salary_journey JSONB DEFAULT '[]'::jsonb,
+  assets JSONB DEFAULT '[]'::jsonb,
+  asset_history JSONB DEFAULT '[]'::jsonb,
+  created_at TEXT DEFAULT '',
+  updated_at TEXT DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_financial_plans_username ON financial_plans(username);
+GRANT ALL ON TABLE public.financial_plans TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE public.financial_plans_id_seq TO service_role;
+
+-- Tabel Dompet Digital & Pos Dana per user
+CREATE TABLE IF NOT EXISTS digital_wallets (
+  id BIGSERIAL PRIMARY KEY,
+  wallet_id TEXT NOT NULL,
+  username TEXT NOT NULL,
+  icon TEXT DEFAULT '💳',
+  name TEXT NOT NULL,
+  allocated BIGINT DEFAULT 0,
+  used BIGINT DEFAULT 0,
+  note TEXT DEFAULT '',
+  owner TEXT DEFAULT '',
+  entries JSONB DEFAULT '[]'::jsonb,
+  created_at TEXT DEFAULT '',
+  updated_at TEXT DEFAULT '',
+  UNIQUE (username, wallet_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_digital_wallets_username ON digital_wallets(username);
+GRANT ALL ON TABLE public.digital_wallets TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE public.digital_wallets_id_seq TO service_role;
+
+-- Tabel Catatan Cicilan & To-Do Pembayaran per user
+CREATE TABLE IF NOT EXISTS installments (
+  id BIGSERIAL PRIMARY KEY,
+  installment_id TEXT NOT NULL,
+  username TEXT NOT NULL,
+  name TEXT NOT NULL,
+  lender TEXT DEFAULT '',
+  principal BIGINT DEFAULT 0,
+  monthly_amount BIGINT DEFAULT 0,
+  total_tenor INTEGER DEFAULT 12,
+  start_month TEXT DEFAULT '',
+  due_day INTEGER DEFAULT 25,
+  has_floating BOOLEAN DEFAULT FALSE,
+  fixed_months INTEGER DEFAULT 0,
+  fixed_rate_pct NUMERIC(5,2) DEFAULT 0,
+  floating_rate_pct NUMERIC(5,2) DEFAULT 0,
+  floating_monthly_amount BIGINT DEFAULT 0,
+  paid_months JSONB DEFAULT '[]'::jsonb,
+  note TEXT DEFAULT '',
+  created_at TEXT DEFAULT '',
+  updated_at TEXT DEFAULT '',
+  UNIQUE (username, installment_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_installments_username ON installments(username);
+GRANT ALL ON TABLE public.installments TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE public.installments_id_seq TO service_role;

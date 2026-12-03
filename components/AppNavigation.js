@@ -7,6 +7,8 @@ import { I18N, getSavedLang, setSavedLang, applyDomTranslations } from '@/lib/i1
 import LoadingOverlay from '@/components/LoadingOverlay';
 import PasswordInput from '@/components/PasswordInput';
 import CustomSelect from '@/components/CustomSelect';
+import CustomDatePicker from '@/components/CustomDatePicker';
+import { DatePickerHelper } from '@/lib/date-picker';
 import OnboardingTour, { TOUR_STORAGE_KEY } from '@/components/OnboardingTour';
 import { isDemoSession, DEMO_USER } from '@/lib/demo-data';
 
@@ -29,13 +31,18 @@ export default function AppNavigation({ showWhatsNew = true }) {
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [navBirthDate, setNavBirthDate] = useState('');
+  const [navGender, setNavGender] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
+  const birthDateInputRef = useRef(null);
   const [userInfo, setUserInfo] = useState({ username: '', email: '', initial: 'U', avatar: '' });
   const [isDark, setIsDark] = useState(false);
   const [lang, setLang] = useState('en');
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const langWrapRef = useRef(null);
   const [tourOpen, setTourOpen] = useState(false);
+  const [desktopNavOpen, setDesktopNavOpen] = useState(true);
   const [navLoading, setNavLoading] = useState(false);
   const [navFading, setNavFading] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -134,6 +141,10 @@ export default function AppNavigation({ showWhatsNew = true }) {
         email: uemail || (initialLang === 'en' ? 'Not signed in' : 'Belum login'),
         initial: (uname || 'U').slice(0, 1).toUpperCase(),
         avatar,
+        id: demoMode ? (DEMO_USER.id || '') : (auth?.user?.id || ''),
+        createdAt: demoMode ? (DEMO_USER.created_at || '') : (auth?.user?.created_at || ''),
+        premiumUntil: demoMode ? (DEMO_USER.is_premium_until || '') : (auth?.user?.is_premium_until || ''),
+        sheetUrl: demoMode ? '' : String(auth?.user?.sheet_url || '').trim(),
       });
     } catch { }
 
@@ -146,6 +157,10 @@ export default function AppNavigation({ showWhatsNew = true }) {
         email: u.email || '',
         initial: u.username.slice(0, 1).toUpperCase(),
         avatar,
+        id: u.id || '',
+        createdAt: u.created_at || '',
+        premiumUntil: u.is_premium_until || '',
+        sheetUrl: String(u.sheet_url || '').trim(),
       });
     };
     const onStorage = (e) => {
@@ -440,12 +455,35 @@ export default function AppNavigation({ showWhatsNew = true }) {
 
   const t = I18N[lang] || I18N.id;
 
+  const openInlineSettingsModal = (focusBirthDate = false) => {
+    try {
+      const finKey = `catatstruk_finplan_v1_${userInfo.username || 'guest'}`;
+      const finRaw = localStorage.getItem(finKey);
+      const fin = finRaw ? JSON.parse(finRaw) : {};
+      setNavBirthDate(fin?.birthDate || '');
+      setNavGender(fin?.gender || '');
+    } catch { }
+    setSettingsOpen(true);
+    if (focusBirthDate) {
+      setTimeout(() => birthDateInputRef.current?.focus(), 80);
+    }
+  };
+
+  useEffect(() => {
+    if (isDashboard) return;
+    const onOpenSettingsEvt = (e) => {
+      openInlineSettingsModal(Boolean(e?.detail?.focusBirthDate));
+    };
+    window.addEventListener('catatstruk-open-settings', onOpenSettingsEvt);
+    return () => window.removeEventListener('catatstruk-open-settings', onOpenSettingsEvt);
+  }, [isDashboard, userInfo.username]);
+
   const handleOpenSettings = () => {
     setProfileOpen(false);
     if (isDashboard) {
       window.dispatchEvent(new CustomEvent('catatstruk-open-settings'));
     } else {
-      router.push('/?open=settings');
+      openInlineSettingsModal(false);
     }
   };
 
@@ -544,13 +582,27 @@ export default function AppNavigation({ showWhatsNew = true }) {
               </svg>
             </div>
             <div>
-              <h1>CatatStruk</h1>
+              <h1>JourniPay</h1>
               <span className="brand-sub">{t.brandSub}</span>
             </div>
           </Link>
         </div>
 
         <div className="topbar-actions" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          {!isDashboard && (
+            <Link
+              href={isDemoSession() ? '/demo' : '/'}
+              className="mobile-header-back-btn"
+              title={t.backDashboard || 'Kembali ke Beranda'}
+              aria-label={t.backDashboard || 'Kembali ke Beranda'}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="19" y1="12" x2="5" y2="12" />
+                <polyline points="12 19 5 12 12 5" />
+              </svg>
+              <span>{t.navDashboard || 'Beranda'}</span>
+            </Link>
+          )}
           {isDashboard && (
             <>
               <button
@@ -645,28 +697,69 @@ export default function AppNavigation({ showWhatsNew = true }) {
               <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
             </svg>
           </button>
-          <button
-            key="btn-profile-drawer"
-            id="btn-profile-drawer"
-            type="button"
-            className="icon-btn profile-trigger-btn"
-            onClick={() => {
-              setMenuOpen(false);
-              setProfileOpen((prev) => !prev);
-            }}
-            title={lang === 'en' ? 'Profile & Account' : 'Profil & Akun'}
-            aria-label="Profile Menu"
-            aria-expanded={profileOpen}
-          >
-            {userInfo.avatar ? (
-              <img src={userInfo.avatar} alt={userInfo.username} className="profile-trigger-img" />
-            ) : (
-              <span className="profile-trigger-initial">{userInfo.initial}</span>
-            )}
-            {friendReqCount > 0 && (
-              <span className="badge" style={{ top: '-4px', right: '-4px', zIndex: 2 }}>{friendReqCount}</span>
-            )}
-          </button>
+          <div className="profile-menu-wrap">
+            <button
+              key="btn-profile-drawer"
+              id="btn-profile-drawer"
+              type="button"
+              className="icon-btn profile-trigger-btn"
+              onClick={() => {
+                if (typeof window !== 'undefined' && window.innerWidth >= 900) return;
+                setMenuOpen(false);
+                setProfileOpen((prev) => !prev);
+              }}
+              title={lang === 'en' ? 'Profile & Account' : 'Profil & Akun'}
+              aria-label="Profile Menu"
+              aria-expanded={profileOpen}
+            >
+              {userInfo.avatar ? (
+                <img src={userInfo.avatar} alt={userInfo.username} className="profile-trigger-img" />
+              ) : (
+                <span className="profile-trigger-initial">{userInfo.initial}</span>
+              )}
+              {friendReqCount > 0 && (
+                <span className="badge" style={{ top: '-4px', right: '-4px', zIndex: 2 }}>{friendReqCount}</span>
+              )}
+            </button>
+
+            {/* Desktop Hover Dropdown (No Sidebar on Web) */}
+            <div className="profile-hover-dropdown" role="menu" aria-label="Menu Profil">
+              <div className="profile-hover-panel">
+                <div className="profile-hover-head">
+                  <span className="profile-hover-avatar">{userInfo.initial}</span>
+                  <div className="profile-hover-meta">
+                    <div className="profile-hover-name-row">
+                      <strong>{userInfo.username}</strong>
+                      {userInfo.id ? (
+                        <span className="profile-hover-member-badge">#{userInfo.id}</span>
+                      ) : null}
+                    </div>
+                    <small>{userInfo.email}</small>
+                  </div>
+                </div>
+
+                <div className="profile-hover-list">
+                  <button type="button" role="menuitem" className="profile-hover-item" onClick={handleOpenFriends}>
+                    <span>👥</span>
+                    <span className="profile-hover-item-text">{t.navGroups}</span>
+                    {friendReqCount > 0 && <span className="tab-badge">{friendReqCount}</span>}
+                  </button>
+
+                  <button type="button" role="menuitem" className="profile-hover-item" onClick={handleOpenSettings}>
+                    <span>⚙️</span>
+                    <span className="profile-hover-item-text">{t.navSettings}</span>
+                  </button>
+
+                  <div className="profile-hover-divider" />
+
+                  <button type="button" role="menuitem" className="profile-hover-item is-danger" onClick={handleLogout}>
+                    <span>🚪</span>
+                    <span className="profile-hover-item-text">{t.navLogout}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -685,13 +778,100 @@ export default function AppNavigation({ showWhatsNew = true }) {
       )}
 
       {/* Sidebar / Mobile Slide-out Drawer */}
+      {/* Supabase-style Full-Height Icon Rail (Hover to Expand on Desktop/Web) */}
+      <aside className="desktop-nav-panel" aria-label="Menu Navigasi Desktop">
+        <div className="desktop-nav-card">
+          <div className="desktop-nav-brand">
+            <span className="desktop-nav-brand-ico" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+                <path d="M8 7h8M8 11h8M8 15h5" />
+              </svg>
+            </span>
+            <span className="desktop-nav-label desktop-nav-brand-name">JourniPay</span>
+          </div>
+
+          <nav className="desktop-nav-list">
+            <Link href="/" className={`desktop-nav-item${isDashboard ? ' active' : ''}`} title={t.navDashboard}>
+              <span className="desktop-nav-ico" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 9.5L12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V9.5Z" />
+                </svg>
+              </span>
+              <span className="desktop-nav-label">{t.navDashboard}</span>
+            </Link>
+
+            <Link href="/financial-planner" className={`desktop-nav-item${pathname === '/financial-planner' ? ' active' : ''}`} title={t.navFinancial}>
+              <span className="desktop-nav-ico" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
+                  <polyline points="16 7 22 7 22 13" />
+                </svg>
+              </span>
+              <span className="desktop-nav-label">{t.navFinancial}</span>
+            </Link>
+
+            <Link href="/wallets" className={`desktop-nav-item${pathname === '/wallets' ? ' active' : ''}`} title={t.navWallets}>
+              <span className="desktop-nav-ico" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="2" y="5" width="20" height="14" rx="2.5" />
+                  <path d="M16 12h4" />
+                  <circle cx="16" cy="12" r="1" fill="currentColor" />
+                </svg>
+              </span>
+              <span className="desktop-nav-label">{t.navWallets}</span>
+            </Link>
+
+            <Link href="/itinerary" className={`desktop-nav-item${pathname === '/itinerary' ? ' active' : ''}`} title={t.navItinerary}>
+              <span className="desktop-nav-ico" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="4" width="18" height="18" rx="2" />
+                  <line x1="16" y1="2" x2="16" y2="6" />
+                  <line x1="8" y1="2" x2="8" y2="6" />
+                  <line x1="3" y1="10" x2="21" y2="10" />
+                </svg>
+              </span>
+              <span className="desktop-nav-label">{t.navItinerary}</span>
+            </Link>
+
+            <Link href="/installments" className={`desktop-nav-item${pathname === '/installments' ? ' active' : ''}`} title={t.navInstallments || 'Catatan Cicilan'}>
+              <span className="desktop-nav-ico" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+                  <path d="M8 8h8M8 12h8M8 16h5" />
+                </svg>
+              </span>
+              <span className="desktop-nav-label">{t.navInstallments || 'Catatan Cicilan'}</span>
+            </Link>
+
+            <div className="desktop-nav-bottom">
+              <div className="desktop-nav-divider" />
+              <button
+                type="button"
+                className="desktop-nav-item"
+                onClick={() => setTourOpen(true)}
+                title={t.navTour || (lang === 'en' ? 'App Guide' : 'Panduan Aplikasi')}
+              >
+                <span className="desktop-nav-ico" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="9" />
+                    <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+                  </svg>
+                </span>
+                <span className="desktop-nav-label">{t.navTour || (lang === 'en' ? 'App Guide' : 'Panduan Aplikasi')}</span>
+              </button>
+            </div>
+          </nav>
+        </div>
+      </aside>
+
       <div className={`app-drawer-backdrop${menuOpen ? ' open' : ''}`} onClick={() => setMenuOpen(false)} aria-hidden={!menuOpen} />
       <aside className={`app-sidebar${menuOpen ? ' open' : ''}`} aria-label="Menu Sidebar">
         <div className="sidebar-header">
           <div className="sidebar-brand">
             <span className="sidebar-logo-dot">🧾</span>
             <div>
-              <strong>CatatStruk</strong>
+              <strong>JourniPay</strong>
               <small>{latestVersion ? `${latestVersion} Financial Suite` : 'Financial Suite'}</small>
             </div>
           </div>
@@ -712,6 +892,22 @@ export default function AppNavigation({ showWhatsNew = true }) {
             </div>
           </Link>
 
+          <Link href="/financial-planner" className={`sidebar-nav-item${pathname === '/financial-planner' ? ' active' : ''}`}>
+            <span className="sidebar-nav-icon">💼</span>
+            <div>
+              <strong>{t.navFinancial}</strong>
+              <small>{t.navFinancialSub}</small>
+            </div>
+          </Link>
+
+          <Link href="/wallets" className={`sidebar-nav-item${pathname === '/wallets' ? ' active' : ''}`}>
+            <span className="sidebar-nav-icon">👛</span>
+            <div>
+              <strong>{t.navWallets}</strong>
+              <small>{t.navWalletsSub}</small>
+            </div>
+          </Link>
+
           <Link href="/itinerary" className={`sidebar-nav-item${pathname === '/itinerary' ? ' active' : ''}`}>
             <span className="sidebar-nav-icon">🗓️</span>
             <div>
@@ -720,11 +916,11 @@ export default function AppNavigation({ showWhatsNew = true }) {
             </div>
           </Link>
 
-          <Link href="/social-journal" className={`sidebar-nav-item${pathname === '/social-journal' || pathname === '/social' ? ' active' : ''}`}>
-            <span className="sidebar-nav-icon">#️⃣</span>
+          <Link href="/installments" className={`sidebar-nav-item${pathname === '/installments' ? ' active' : ''}`}>
+            <span className="sidebar-nav-icon">🧾</span>
             <div>
-              <strong>{t.navSocial}</strong>
-              <small>{t.navSocialSub}</small>
+              <strong>{t.navInstallments || 'Catatan Cicilan'}</strong>
+              <small>{t.navInstallmentsSub || 'Daftar cicilan, jatuh tempo & to-do bayar'}</small>
             </div>
           </Link>
 
@@ -871,27 +1067,13 @@ export default function AppNavigation({ showWhatsNew = true }) {
                   </svg>
                 </div>
                 <div style={{ flex: 1 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <h3 id="nav-notif-title" className="whats-new-wa-title">
-                      {lang === 'en' ? 'Fresh Improvements in CatatStruk' : 'Fitur Baru untuk Catatanmu'}
-                    </h3>
-                    <button
-                      type="button"
-                      className="notif-lang-pill"
-                      onClick={() => {
-                        const order = ['en', 'id', 'ja', 'es'];
-                        const next = order[(order.indexOf(lang) + 1) % order.length];
-                        handleSelectLang(next);
-                      }}
-                      title="Switch Language"
-                    >
-                      {lang === 'en' ? 'EN → 🇮🇩 ID' : lang === 'id' ? 'ID → 🇯🇵 JP' : lang === 'ja' ? 'JP → 🇪🇸 ES' : 'ES → 🇬🇧 EN'}
-                    </button>
-                  </div>
+                  <h3 id="nav-notif-title" className="whats-new-wa-title">
+                    {lang === 'en' ? 'Fresh Improvements in JourniPay' : 'Fitur Baru di JourniPay'}
+                  </h3>
                   <p className="whats-new-cs-sub">
                     {lang === 'en'
-                      ? 'Everything you need to track receipts, split bills, and share places.'
-                      : 'Semua yang kamu butuhkan untuk catat struk, patungan, dan berbagi tempat.'}
+                      ? 'Financial Path, Digital Wallets, Installments Tracker & Live Assets.'
+                      : 'Jalur Keuangan, Dompet Digital, Catatan Cicilan & Aset Realtime.'}
                   </p>
                 </div>
               </div>
@@ -899,27 +1081,40 @@ export default function AppNavigation({ showWhatsNew = true }) {
               <div className="whats-new-wa-list">
                 <div className="whats-new-wa-row">
                   <span className="whats-new-wa-icon" aria-hidden="true">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></svg>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17" /><polyline points="16 7 22 7 22 13" /></svg>
                   </span>
                   <div>
-                    <strong className="whats-new-cs-item-title">{lang === 'en' ? 'Batch Receipt Scanner' : 'Scan Banyak Struk Sekaligus'}</strong>
+                    <strong className="whats-new-cs-item-title">{lang === 'en' ? 'Financial Path & Future Targets' : 'Jalur Keuangan & Target Masa Depan'}</strong>
                     <p className="whats-new-wa-text">
                       {lang === 'en'
-                        ? 'Upload up to 5 receipt photos in one go and let AI organize the items.'
-                        : 'Unggah hingga 5 foto struk sekaligus dan biarkan AI merapikan itemnya.'}
+                        ? 'Track first-to-current salary + side income, Debit/Credit journal, live Stocks/Gold/Bitcoin assets, and house/car/wedding calculators.'
+                        : 'Catat histori gaji pertama hingga sekarang + sampingan, jurnal Debet/Kredit, aset Saham/Emas/Bitcoin live, dan kalkulator rumah/mobil/wedding.'}
                     </p>
                   </div>
                 </div>
                 <div className="whats-new-wa-row">
                   <span className="whats-new-wa-icon" aria-hidden="true">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" /><line x1="2" y1="10" x2="22" y2="10" /></svg>
                   </span>
                   <div>
-                    <strong className="whats-new-cs-item-title">{lang === 'en' ? 'Smart Split & Reimburse' : 'Patungan & Klaim Kantor'}</strong>
+                    <strong className="whats-new-cs-item-title">{lang === 'en' ? 'Digital Wallets & Auto Sync' : 'Dompet Digital & Sinkron Beranda'}</strong>
                     <p className="whats-new-wa-text">
                       {lang === 'en'
-                        ? 'Mark office claims in one tap and settle group bills without the hassle.'
-                        : 'Tandai klaim kantor sekali klik dan bereskan tagihan grup tanpa ribet.'}
+                        ? 'Stacked wallet cards with bounce & glow effects, distinct Allocated vs Used colors, and auto-sync to Dashboard expenses.'
+                        : 'Kartu dompet bertumpuk dengan animasi bounce & cahaya, pembeda warna Alokasi vs Terpakai, serta pemakaian otomatis masuk Beranda.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="whats-new-wa-row">
+                  <span className="whats-new-wa-icon" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 11 12 14 22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg>
+                  </span>
+                  <div>
+                    <strong className="whats-new-cs-item-title">{lang === 'en' ? 'Per-Tab Installments Tracker' : 'Catatan Cicilan per Tab & To-Do'}</strong>
+                    <p className="whats-new-wa-text">
+                      {lang === 'en'
+                        ? 'Separate tab per installment with total loan, Fixed/Floating rate tracking, and monthly payment checklists synced to Dashboard.'
+                        : 'Tab terpisah per cicilan lengkap dengan total pinjaman, bunga Fixed/Floating, dan checklist bayar bulanan otomatis masuk Beranda.'}
                     </p>
                   </div>
                 </div>
@@ -928,24 +1123,11 @@ export default function AppNavigation({ showWhatsNew = true }) {
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></svg>
                   </span>
                   <div>
-                    <strong className="whats-new-cs-item-title">{lang === 'en' ? 'Trip & Budget Sync' : 'Anggaran & Jadwal Perjalanan'}</strong>
+                    <strong className="whats-new-cs-item-title">{lang === 'en' ? 'Smart Itinerary & Global Categories' : 'Tabungan Itinerary & Kategori Global'}</strong>
                     <p className="whats-new-wa-text">
                       {lang === 'en'
-                        ? 'Link receipts to your Itinerary Planner to watch your remaining trip budget.'
-                        : 'Hubungkan struk ke Itinerary Planner untuk pantau sisa budget perjalanan.'}
-                    </p>
-                  </div>
-                </div>
-                <div className="whats-new-wa-row">
-                  <span className="whats-new-wa-icon" aria-hidden="true">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" /></svg>
-                  </span>
-                  <div>
-                    <strong className="whats-new-cs-item-title">Social Journal</strong>
-                    <p className="whats-new-wa-text">
-                      {lang === 'en'
-                        ? 'Post reviews of your favorite cafes, hobbies, and stays straight from a receipt.'
-                        : 'Bagikan ulasan kafe, hobi, atau penginapan favoritmu langsung dari struk.'}
+                        ? 'Departure-date savings planner with pre-paid ticket deductions, auto-hidden past trips, and one unified global category list.'
+                        : 'Target nabung sebelum tanggal berangkat (tiket terbayar otomatis dikurangi), trip lewat otomatis hilang, dan 1 kategori global.'}
                     </p>
                   </div>
                 </div>
@@ -1085,6 +1267,193 @@ export default function AppNavigation({ showWhatsNew = true }) {
                 </button>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {settingsOpen && !isDashboard && (
+        <div className="modal modal-center" role="dialog" aria-modal="true" aria-label="Account Settings">
+          <div className="modal-backdrop" onClick={() => setSettingsOpen(false)} />
+          <div className="modal-sheet">
+            <div className="modal-header">
+              <h3>{lang === 'en' ? 'Account Settings' : 'Pengaturan Akun'}</h3>
+              <button type="button" className="icon-btn" onClick={() => setSettingsOpen(false)} aria-label="Close">&times;</button>
+            </div>
+            <div className="modal-body" style={{ display: 'grid', gap: '14px' }}>
+              {(() => {
+                const isEnLang = lang === 'en';
+                const until = userInfo.premiumUntil ? String(userInfo.premiumUntil).slice(0, 10) : '';
+                let tierText = isEnLang ? 'Free User (Demo Mode)' : 'Free User (Mode Demo)';
+                let tierClass = 'account-badge regular';
+                if (until === '9999-01-01') {
+                  tierText = 'Lifetime Premium';
+                  tierClass = 'account-badge';
+                } else if (until) {
+                  const todayIso = new Date().toISOString().slice(0, 10);
+                  const diffDays = Math.floor((Date.parse(`${until}T00:00:00Z`) - Date.parse(`${todayIso}T00:00:00Z`)) / 86400000);
+                  if (diffDays >= 0) {
+                    tierText = diffDays <= 7
+                      ? `Premium • ${diffDays} ${isEnLang ? 'days left' : 'hari lagi'}`
+                      : 'Premium • Active';
+                    tierClass = diffDays <= 7 ? 'account-badge warn' : 'account-badge';
+                  }
+                }
+                const joinedPart = String(userInfo.createdAt || '').slice(0, 10);
+                const joinedLabel = joinedPart
+                  ? new Date(`${joinedPart}T00:00:00`).toLocaleDateString(isEnLang ? 'en-US' : 'id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
+                  : '';
+                return (
+                  <div className="account-profile-card">
+                    <div className="account-card-head">
+                      <span className="account-card-kicker">ACCOUNT PROFILE</span>
+                      {userInfo.id ? (
+                        <span className="account-user-num">MEMBER #{userInfo.id}</span>
+                      ) : null}
+                    </div>
+                    <div className="account-card-body">
+                      {userInfo.avatar ? (
+                        <img className="account-avatar-img" src={userInfo.avatar} alt="Profile" />
+                      ) : (
+                        <div className="account-avatar">{userInfo.initial || 'U'}</div>
+                      )}
+                      <div className="account-meta">
+                        <div className="account-name">{userInfo.username || '-'}</div>
+                        <div className="account-email">{userInfo.email || '-'}</div>
+                        <span className={tierClass}>{tierText}</span>
+                        {joinedLabel ? (
+                          <small className="account-joined">{isEnLang ? `Joined ${joinedLabel}` : `Bergabung ${joinedLabel}`}</small>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="field">
+                <label htmlFor="nav-account-birthdate">
+                  {lang === 'en' ? 'Date of Birth / Tanggal Lahir' : 'Tanggal Lahir (Untuk Hitung Umur)'}
+                </label>
+                <CustomDatePicker
+                  id="nav-account-birthdate"
+                  value={navBirthDate}
+                  maxDate={DatePickerHelper.getTodayISO()}
+                  placeholder={lang === 'en' ? 'Select birth date' : 'Pilih tanggal lahir'}
+                  ariaLabel={lang === 'en' ? 'Date of Birth' : 'Tanggal Lahir'}
+                  onChange={(val) => {
+                    setNavBirthDate(val);
+                    try {
+                      const finKey = `catatstruk_finplan_v1_${userInfo.username || 'guest'}`;
+                      const curRaw = localStorage.getItem(finKey);
+                      const cur = curRaw ? JSON.parse(curRaw) : {};
+                      cur.birthDate = val;
+                      localStorage.setItem(finKey, JSON.stringify(cur));
+                      window.dispatchEvent(new CustomEvent('catatstruk-birthdate-updated', { detail: val }));
+                    } catch { }
+                  }}
+                />
+                <small className="muted" style={{ display: 'block', marginTop: '4px' }}>
+                  {lang === 'en'
+                    ? 'Automatically synced with Financial Planner.'
+                    : 'Otomatis tersinkron ke Financial Planner.'}
+                </small>
+              </div>
+
+              <div className="field">
+                <label>{lang === 'en' ? 'Gender' : 'Jenis Kelamin (Gender)'}</label>
+                <CustomSelect
+                  value={navGender}
+                  onChange={(val) => {
+                    setNavGender(val);
+                    try {
+                      const finKey = `catatstruk_finplan_v1_${userInfo.username || 'guest'}`;
+                      const curRaw = localStorage.getItem(finKey);
+                      const cur = curRaw ? JSON.parse(curRaw) : {};
+                      cur.gender = val;
+                      localStorage.setItem(finKey, JSON.stringify(cur));
+                      window.dispatchEvent(new CustomEvent('catatstruk-gender-updated', { detail: val }));
+                    } catch { }
+                  }}
+                  options={[
+                    { value: '', label: lang === 'en' ? '— Select Gender —' : '— Pilih Gender —' },
+                    { value: 'male', label: lang === 'en' ? 'Male (Laki-laki)' : 'Laki-laki (Male)' },
+                    { value: 'female', label: lang === 'en' ? 'Female (Perempuan)' : 'Perempuan (Female)' },
+                  ]}
+                />
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gap: '8px',
+                  padding: '12px',
+                  borderRadius: '12px',
+                  background: 'var(--surface-alt)',
+                  border: '1px solid var(--border)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: '0.86rem' }}>📊 Google Sheets Sync</strong>
+                  <span
+                    style={{
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                      padding: '2px 8px',
+                      borderRadius: '999px',
+                      background: userInfo.sheetUrl ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.12)',
+                      color: userInfo.sheetUrl ? '#047857' : '#b91c1c',
+                    }}
+                  >
+                    {userInfo.sheetUrl
+                      ? (lang === 'en' ? 'Connected' : 'Terhubung')
+                      : (lang === 'en' ? 'Not Connected' : 'Belum Terhubung')}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ flex: '1 1 140px' }}
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      handleOpenSheetGuide();
+                    }}
+                  >
+                    🔄 {lang === 'en' ? 'Sync Google Sheet' : 'Sync Google Sheet'}
+                  </button>
+                  {userInfo.sheetUrl && /docs\.google\.com\/spreadsheets/i.test(userInfo.sheetUrl) ? (
+                    <a
+                      href={userInfo.sheetUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-primary"
+                      style={{ flex: '1 1 140px', textAlign: 'center', textDecoration: 'none' }}
+                    >
+                      {lang === 'en' ? 'Open My Google Sheet ↗' : 'Buka Google Sheet Saya ↗'}
+                    </a>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  className="link-btn"
+                  style={{ justifySelf: 'start', fontSize: '0.78rem' }}
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    router.push('/?open=settings');
+                  }}
+                >
+                  ⚙️ {lang === 'en' ? 'Full settings (email OTP, profile photo) →' : 'Pengaturan lengkap (email OTP, foto profil) →'}
+                </button>
+              </div>
+
+              <div className="modal-footer auth-footer-center">
+                <button type="button" className="btn btn-primary btn-full" onClick={() => setSettingsOpen(false)}>
+                  {lang === 'en' ? 'Done' : 'Selesai'}
+                </button>
+                <button type="button" className="btn btn-danger-outline btn-full" onClick={handleLogout}>
+                  {t.navLogout || 'Sign Out'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

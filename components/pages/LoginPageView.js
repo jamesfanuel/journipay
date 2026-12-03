@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import PasswordInput from '@/components/PasswordInput';
 import LoadingOverlay from '@/components/LoadingOverlay';
 import { getSavedLang, setSavedLang } from '@/lib/i18n';
-import { startVisitorImpressionTracker } from '@/lib/demo-data';
+import { trackDemoClick, trackLoginVisitOnce } from '@/lib/demo-data';
 
 const LANG_OPTIONS = [
   { value: 'en', label: '🇬🇧 English (EN)', short: '🇬🇧 EN' },
@@ -22,8 +22,8 @@ const LOGIN_I18N = {
     brandSub: 'Snap Receipt • Track Easily',
     signIn: 'Sign In',
     signUp: 'Sign Up',
-    signInTitle: 'Sign In to CatatStruk',
-    signUpTitle: 'Create CatatStruk Account',
+    signInTitle: 'Sign In to JourniPay',
+    signUpTitle: 'Create JourniPay Account',
     signInDesc: 'Sign in with your account to view and record receipts.',
     signUpDesc: 'Register your account with email OTP verification.',
     usernameOrEmail: 'Email',
@@ -70,8 +70,8 @@ const LOGIN_I18N = {
     brandSub: 'Foto & Catat Struk',
     signIn: 'Masuk',
     signUp: 'Daftar',
-    signInTitle: 'Masuk ke CatatStruk',
-    signUpTitle: 'Daftar Akun CatatStruk',
+    signInTitle: 'Masuk ke JourniPay',
+    signUpTitle: 'Daftar Akun JourniPay',
     signInDesc: 'Masuk dengan akun Anda untuk melihat dan mencatat struk.',
     signUpDesc: 'Daftar akun baru dengan verifikasi OTP email.',
     usernameOrEmail: 'Email',
@@ -118,8 +118,8 @@ const LOGIN_I18N = {
     brandSub: 'レシートを撮って・簡単記録',
     signIn: 'ログイン',
     signUp: '新規登録',
-    signInTitle: 'CatatStrukにログイン',
-    signUpTitle: 'CatatStrukアカウント作成',
+    signInTitle: 'JourniPayにログイン',
+    signUpTitle: 'JourniPayアカウント作成',
     signInDesc: 'アカウントでログインしてレシートを確認・記録します。',
     signUpDesc: 'メールOTP認証で新規アカウントを登録します。',
     usernameOrEmail: 'メール',
@@ -166,8 +166,8 @@ const LOGIN_I18N = {
     brandSub: 'Foto y Registro Fácil',
     signIn: 'Iniciar sesión',
     signUp: 'Registrarse',
-    signInTitle: 'Iniciar sesión en CatatStruk',
-    signUpTitle: 'Crear cuenta en CatatStruk',
+    signInTitle: 'Iniciar sesión en JourniPay',
+    signUpTitle: 'Crear cuenta en JourniPay',
     signInDesc: 'Inicia sesión con tu cuenta para ver y registrar recibos.',
     signUpDesc: 'Registra tu cuenta con verificación OTP por correo.',
     usernameOrEmail: 'Correo electrónico',
@@ -214,8 +214,8 @@ const LOGIN_I18N = {
     brandSub: '영수증 촬영 • 간편 기록',
     signIn: '로그인',
     signUp: '회원가입',
-    signInTitle: 'CatatStruk 로그인',
-    signUpTitle: 'CatatStruk 계정 만들기',
+    signInTitle: 'JourniPay 로그인',
+    signUpTitle: 'JourniPay 계정 만들기',
     signInDesc: '계정으로 로그인하여 영수증을 확인하고 기록하세요.',
     signUpDesc: '이메일 OTP 인증으로 새 계정을 등록하세요.',
     usernameOrEmail: '이메일',
@@ -262,8 +262,8 @@ const LOGIN_I18N = {
     brandSub: '拍小票 • 轻松记账',
     signIn: '登录',
     signUp: '注册',
-    signInTitle: '登录 CatatStruk',
-    signUpTitle: '注册 CatatStruk 账号',
+    signInTitle: '登录 JourniPay',
+    signUpTitle: '注册 JourniPay 账号',
     signInDesc: '使用您的账号登录以查看和记录小票。',
     signUpDesc: '通过邮箱 OTP 验证注册新账号。',
     usernameOrEmail: '邮箱',
@@ -355,22 +355,31 @@ export default function LoginPageView() {
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [busy, setBusy] = useState(false);
+  const [demoSpotlight, setDemoSpotlight] = useState(false);
 
   // 5x password attempt guard + 30s cooldown + email OTP unlock
   const [attempts, setAttempts] = useState(0);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [accountLocked, setAccountLocked] = useState(false);
+  const [showAttemptsNotice, setShowAttemptsNotice] = useState(false);
   const [unlockOtp, setUnlockOtp] = useState('');
   const [unlockOtpToken, setUnlockOtpToken] = useState('');
   const [unlockMaskedEmail, setUnlockMaskedEmail] = useState('');
 
   useEffect(() => {
-    const stopTracker = startVisitorImpressionTracker({
-      isDemo: false,
-      path: '/login',
-      visitorLabel: 'Login Visitor',
-    });
-    return () => stopTracker();
+    trackLoginVisitOnce();
+    let spotlightTimer = null;
+    try {
+      if (!sessionStorage.getItem('catatstruk_demo_spotlight_seen')) {
+        spotlightTimer = setTimeout(() => {
+          setDemoSpotlight(true);
+          try { sessionStorage.setItem('catatstruk_demo_spotlight_seen', '1'); } catch { }
+        }, 420);
+      }
+    } catch { }
+    return () => {
+      if (spotlightTimer) clearTimeout(spotlightTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -450,6 +459,7 @@ export default function LoginPageView() {
     setAttempts(g.attempts);
     setAccountLocked(g.locked);
     setCooldownSeconds(rem);
+    setShowAttemptsNotice(rem > 0);
   }, [email, mode]);
 
   useEffect(() => {
@@ -467,7 +477,10 @@ export default function LoginPageView() {
       }
     };
     const onKey = (e) => {
-      if (e.key === 'Escape') setLangMenuOpen(false);
+      if (e.key === 'Escape') {
+        setLangMenuOpen(false);
+        setDemoSpotlight(false);
+      }
     };
     document.addEventListener('click', onDocClick);
     document.addEventListener('keydown', onKey);
@@ -641,6 +654,7 @@ export default function LoginPageView() {
           setAttempts(nextAttempts);
           setAccountLocked(isLocked);
           setCooldownSeconds(cd);
+          setShowAttemptsNotice(true);
           writeLocalGuard(cleanEmail, {
             attempts: nextAttempts,
             locked: isLocked,
@@ -765,7 +779,14 @@ export default function LoginPageView() {
         </div>
       </div>
 
-      <div className="login-page-shell">
+      <div className={`login-page-shell${demoSpotlight ? ' has-demo-spotlight' : ''}`}>
+        {demoSpotlight && (
+          <div
+            className="demo-spotlight-backdrop"
+            onClick={() => setDemoSpotlight(false)}
+            aria-hidden="true"
+          />
+        )}
         <div className="login-page-topbar">
           <div className="brand">
             <div className="brand-icon" aria-hidden="true">
@@ -775,19 +796,44 @@ export default function LoginPageView() {
               </svg>
             </div>
             <div>
-              <h1>CatatStruk</h1>
+              <h1>JourniPay</h1>
               <span className="brand-sub">{lt.brandSub}</span>
             </div>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <a
-              href="/demo"
-              className="btn btn-secondary"
-              style={{ textDecoration: 'none', padding: '7px 12px', fontSize: '0.8rem', whiteSpace: 'nowrap' }}
-            >
-              {lang === 'id' ? '👀 Coba Demo' : lang === 'ja' ? '👀 デモ' : '👀 Try Demo'}
-            </a>
+            <div className={`demo-btn-spotlight-wrap${demoSpotlight ? ' is-active' : ''}`}>
+              <a
+                href="/demo"
+                className={`btn demo-highlight-btn${demoSpotlight ? ' is-spotlight' : ''}`}
+                onClick={() => {
+                  setDemoSpotlight(false);
+                  trackDemoClick();
+                }}
+              >
+                <span className="demo-btn-sparkle" aria-hidden="true">✨</span>
+                <span>{lang === 'id' ? 'Live Demo' : lang === 'ja' ? 'ライブデモ' : 'Live Demo'}</span>
+              </a>
+              {demoSpotlight && (
+                <div className="demo-spotlight-callout" role="status">
+                  <button
+                    type="button"
+                    className="demo-spotlight-close"
+                    onClick={() => setDemoSpotlight(false)}
+                    aria-label="Close highlight"
+                  >
+                    &times;
+                  </button>
+                  <p>
+                    {lang === 'id'
+                      ? 'Coba aplikasi langsung tanpa daftar!'
+                      : lang === 'ja'
+                        ? '登録なしで今すぐデモを体験！'
+                        : 'Try the full app without signing up!'}
+                  </p>
+                </div>
+              )}
+            </div>
             <div ref={langWrapRef} className={`lang-dropdown-wrap${langMenuOpen ? ' open' : ''}`}>
             <button
               type="button"
@@ -960,7 +1006,7 @@ export default function LoginPageView() {
                 />
               </div>
 
-              {mode === 'login' && attempts > 0 && !accountLocked && (
+              {mode === 'login' && !accountLocked && (showAttemptsNotice || cooldownSeconds > 0) && attempts > 0 && (
                 <p className="form-error">
                   {lt.attemptsMsg(attempts, MAX_ATTEMPTS, cooldownSeconds)}
                 </p>

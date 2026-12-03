@@ -1,6 +1,6 @@
 {
-  "name": "CatatStruk — AI Pencatat Keuangan",
-  "short_name": "CatatStruk",
+  "name": "JourniPay — Menggambarkan Perjalanan Keuangan: Masa Lalu, Sekarang, dan Masa Depan",
+  "short_name": "JourniPay",
   "description": "Foto struk belanja, ekstrak otomatis dengan Gemini AI, dan sinkron ke Google Sheets pribadi.",
   "start_url": "./index.html",
   "display": "standalone",

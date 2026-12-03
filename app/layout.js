@@ -12,10 +12,7 @@ const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://catat-struk.vercel.
 
 export const metadata = {
   metadataBase: new URL(SITE_URL),
-  title: {
-    default: 'CatatStruk — Foto Struk Belanja AI, Split Bill, Itinerary & Social Journal',
-    template: '%s | CatatStruk',
-  },
+  title: 'JourniPay — Menggambarkan Perjalanan Keuangan: Masa Lalu, Sekarang, dan Masa Depan',
   description:
     'CatatStruk adalah aplikasi pencatat keuangan & struk belanja berbasis AI Indonesia. Scan struk otomatis, split bill patungan teman, klaim reimbursement kantor, itinerary planner multi-mata uang, social journal privat, dan sinkron Google Sheets.',
   keywords: [
@@ -53,8 +50,8 @@ export const metadata = {
     locale: 'id_ID',
     alternateLocale: ['en_US', 'ja_JP'],
     url: SITE_URL,
-    siteName: 'CatatStruk',
-    title: 'CatatStruk — Scan Struk AI, Split Bill, Itinerary & Keuangan Pribadi',
+    siteName: 'JourniPay',
+    title: 'JourniPay — Menggambarkan Perjalanan Keuangan: Masa Lalu, Sekarang, dan Masa Depan',
     description:
       'Foto struk langsung tercatat otomatis! Kelola pengeluaran bulanan, streak anggaran, patungan grup, klaim kantor, itinerary perjalanan multi-currency, dan Google Sheets sync.',
     images: [
@@ -68,7 +65,7 @@ export const metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'CatatStruk — Foto Struk, Langsung Tercatat',
+    title: 'JourniPay — Menggambarkan Perjalanan Keuangan: Masa Lalu, Sekarang, dan Masa Depan',
     description:
       'Aplikasi catat struk AI Indonesia: scan struk, split bill, reimbursement, itinerary multi-currency, dan sync Google Sheets.',
     images: ['/icon.svg'],

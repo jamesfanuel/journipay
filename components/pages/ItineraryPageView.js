@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import AppNavigation from '@/components/AppNavigation';
 import CustomSelect from '@/components/CustomSelect';
+import CustomDatePicker from '@/components/CustomDatePicker';
 import LoadingOverlay from '@/components/LoadingOverlay';
+import { TrashIcon } from '@/components/AppIcons';
 import { I18N, getSavedLang } from '@/lib/i18n';
 import {
   ITINERARY_CURRENCIES,
@@ -12,6 +14,8 @@ import {
   resolvePlanCurrency,
   formatItineraryMoney,
   computeConfirmedAgendaActual,
+  parseItineraryDateRange,
+  isItineraryExpired,
 } from '@/lib/itinerary-currency';
 import {
   isDemoSession,
@@ -19,6 +23,7 @@ import {
   DEMO_GROUPS,
   DEMO_FRIENDS,
   DEMO_TRANSACTIONS,
+  startVisitorImpressionTracker,
 } from '@/lib/demo-data';
 
 function getStorageKey() {
@@ -49,6 +54,7 @@ export default function ItineraryPage() {
   const [editingActualId, setEditingActualId] = useState('');
   const [editingActualName, setEditingActualName] = useState('');
   const [editingActualText, setEditingActualText] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
 
   useEffect(() => {
     setLang(getSavedLang());
@@ -98,6 +104,11 @@ export default function ItineraryPage() {
             setGroupsData({ groups: [...DEMO_GROUPS], friends: DEMO_FRIENDS.map((f) => ({ ...f })) });
             setTransactions(DEMO_TRANSACTIONS.map((t) => ({ ...t })));
           }
+          startVisitorImpressionTracker({
+            isDemo: true,
+            path: window.location.pathname || '/itinerary',
+            visitorLabel: 'Demo Guest',
+          });
           return;
         }
 
@@ -346,21 +357,57 @@ export default function ItineraryPage() {
           <span className="auth-badge">{t.itinBadge}</span>
           <h2>{t.itinHeading}</h2>
         </div>
-        <Link href={isDemoSession() ? '/demo' : '/'} className="btn btn-secondary">{t.backDashboard}</Link>
+        <Link href={isDemoSession() ? '/demo' : '/'} className="btn btn-secondary route-back-desktop-only">{t.backDashboard}</Link>
       </div>
 
       <div className="route-grid-2col">
         <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          <div className="itinerary-plan-bar">
-            <CustomSelect
-              value={activeId}
-              onChange={(val) => setActiveId(val)}
-              ariaLabel="Pilih Rencana"
-              options={plans.map((p) => ({ value: p.id, label: p.title || 'Plan' }))}
-            />
-            <button type="button" className="btn btn-secondary" onClick={handleNewPlan}>{t.itinNewPlan}</button>
-            <button type="button" className="btn btn-danger-outline" onClick={handleDeletePlan}>{t.itinDelete}</button>
-          </div>
+          {(() => {
+            const activePlansList = plans.filter((p) => !isItineraryExpired(p));
+            const expiredCount = plans.length - activePlansList.length;
+            const dropdownPlans = showArchived ? plans : (activePlansList.length > 0 ? activePlansList : []);
+            const currentValue = dropdownPlans.some((p) => p.id === activeId) ? activeId : (dropdownPlans[0]?.id || '');
+            return (
+              <>
+                <div className="itinerary-plan-bar">
+                  <CustomSelect
+                    value={currentValue}
+                    onChange={(val) => setActiveId(val)}
+                    ariaLabel="Pilih Rencana"
+                    options={
+                      dropdownPlans.length > 0
+                        ? dropdownPlans.map((p) => ({
+                          value: p.id,
+                          label: `${p.title || 'Plan'}${isItineraryExpired(p) ? (lang === 'en' ? ' (Past)' : ' (Selesai)') : ''}`,
+                        }))
+                        : [{ value: '', label: lang === 'en' ? '— No active upcoming trips —' : '— Tidak ada rencana aktif —' }]
+                    }
+                  />
+                  <button type="button" className="btn btn-secondary" onClick={handleNewPlan}>{t.itinNewPlan}</button>
+                  <button type="button" className="btn btn-danger-outline" onClick={handleDeletePlan}>{t.itinDelete}</button>
+                </div>
+                {expiredCount > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.76rem', gap: '8px' }}>
+                    <span className="muted">
+                      {lang === 'en'
+                        ? `${expiredCount} past trip(s) hidden automatically.`
+                        : `${expiredCount} perjalanan yang sudah lewat disembunyikan otomatis.`}
+                    </span>
+                    <button
+                      type="button"
+                      className="link-btn"
+                      style={{ fontSize: '0.76rem' }}
+                      onClick={() => setShowArchived((v) => !v)}
+                    >
+                      {showArchived
+                        ? (lang === 'en' ? 'Hide past trips' : 'Sembunyikan riwayat')
+                        : (lang === 'en' ? `Show past (${expiredCount})` : `Lihat riwayat (${expiredCount})`)}
+                    </button>
+                  </div>
+                )}
+              </>
+            );
+          })()}
 
           <div className="form-grid">
             <div className="field" style={{ gridColumn: '1 / -1' }}>
@@ -372,6 +419,37 @@ export default function ItineraryPage() {
                 placeholder="e.g. Bandung Trip / Bali"
               />
             </div>
+            {(() => {
+              const parsedDates = parseItineraryDateRange(activePlan);
+              return (
+                <>
+                  <div className="field">
+                    <label>{lang === 'en' ? 'Start Date' : 'Tanggal Mulai'}</label>
+                    <CustomDatePicker
+                      id="itin-start-date"
+                      value={activePlan?.startDate || parsedDates.startDate}
+                      placeholder={lang === 'en' ? 'Start date' : 'Pilih tgl mulai'}
+                      ariaLabel={lang === 'en' ? 'Start Date' : 'Tanggal Mulai'}
+                      onChange={(val) => {
+                        const nextEnd = activePlan?.endDate && val && activePlan.endDate < val ? val : (activePlan?.endDate || parsedDates.endDate || val);
+                        updateActivePlan({ startDate: val, endDate: nextEnd });
+                      }}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>{lang === 'en' ? 'End Date' : 'Tanggal Selesai'}</label>
+                    <CustomDatePicker
+                      id="itin-end-date"
+                      value={activePlan?.endDate || parsedDates.endDate}
+                      minDate={activePlan?.startDate || parsedDates.startDate || undefined}
+                      placeholder={lang === 'en' ? 'End date' : 'Pilih tgl selesai'}
+                      ariaLabel={lang === 'en' ? 'End Date' : 'Tanggal Selesai'}
+                      onChange={(val) => updateActivePlan({ endDate: val })}
+                    />
+                  </div>
+                </>
+              );
+            })()}
             <div className="field" style={{ gridColumn: '1 / -1' }}>
               <label>{lang === 'en' ? `Budget Limit (${planCurrency})` : `Batas Anggaran (${planCurrency})`}</label>
               <div className="currency-input">
@@ -618,7 +696,9 @@ export default function ItineraryPage() {
                                       )}
                                     </div>
                                   </div>
-                                  <button type="button" className="btn-del-itin-item" onClick={() => handleDeleteItem(it.id)} title="Hapus agenda">&times;</button>
+                                  <button type="button" className="btn-del-itin-item app-icon-btn is-delete" onClick={() => handleDeleteItem(it.id)} title="Hapus agenda">
+                                    <TrashIcon size={15} />
+                                  </button>
                                 </div>
                                 {isEditing ? (
                                   <div className="itin-actual-edit-row" style={{ flexWrap: 'wrap' }}>

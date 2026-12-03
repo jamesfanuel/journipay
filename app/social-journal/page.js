@@ -1,9 +1,6 @@
-import SocialPageView from '@/components/pages/SocialPageView';
+import { redirect } from 'next/navigation';
 
-export const metadata = {
-  title: 'Social Journal — CatatStruk',
-};
-
+// Fitur Jelajah Kuliner (Social Journal) di-hold sementara
 export default function SocialJournalPage() {
-  return <SocialPageView />;
+  redirect('/');
 }

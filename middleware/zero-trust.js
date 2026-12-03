@@ -21,6 +21,7 @@ export const PUBLIC_API_PATHS = new Set([
   '/api/admin/login',
   '/api/version',
   '/api/visitor-log',
+  '/api/assets/quote',
 ]);
 
 const SPOOFABLE_HEADERS = [

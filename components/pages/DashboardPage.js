@@ -6,13 +6,45 @@ import SummaryCard from '@/components/SummaryCard';
 import ReceiptHistoryCard from '@/components/ReceiptHistoryCard';
 import TopMerchantsCard from '@/components/TopMerchantsCard';
 import ItineraryPreviewCard from '@/components/ItineraryPreviewCard';
+import WalletsPreviewCard from '@/components/WalletsPreviewCard';
+import FinancialClimbPreviewCard from '@/components/FinancialClimbPreviewCard';
 import LoadingOverlay from '@/components/LoadingOverlay';
 import PasswordInput from '@/components/PasswordInput';
+import CustomDatePicker from '@/components/CustomDatePicker';
+import CustomSelect from '@/components/CustomSelect';
+import { DatePickerHelper } from '@/lib/date-picker';
+import { GLOBAL_FORM_CATEGORIES } from '@/lib/categories';
 import { initApp } from '@/lib/client/app-client';
 import { isDemoSession } from '@/lib/demo-data';
 
 export default function DashboardPage() {
   const [authReady, setAuthReady] = useState(false);
+  const [accountBirthDate, setAccountBirthDate] = useState('');
+  const [accountGender, setAccountGender] = useState('');
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('catatstruk_auth_v1');
+      const auth = raw ? JSON.parse(raw) : null;
+      const uname = auth?.user?.username || (isDemoSession() ? 'demo_guest' : 'guest');
+      const finRaw = localStorage.getItem(`catatstruk_finplan_v1_${uname}`);
+      const fin = finRaw ? JSON.parse(finRaw) : null;
+      if (fin?.birthDate) setAccountBirthDate(fin.birthDate);
+      if (fin?.gender) setAccountGender(fin.gender);
+    } catch { }
+    const onBirthUpdated = (e) => {
+      if (typeof e?.detail === 'string') setAccountBirthDate(e.detail);
+    };
+    const onGenderUpdated = (e) => {
+      if (typeof e?.detail === 'string') setAccountGender(e.detail);
+    };
+    window.addEventListener('catatstruk-birthdate-updated', onBirthUpdated);
+    window.addEventListener('catatstruk-gender-updated', onGenderUpdated);
+    return () => {
+      window.removeEventListener('catatstruk-birthdate-updated', onBirthUpdated);
+      window.removeEventListener('catatstruk-gender-updated', onGenderUpdated);
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -57,26 +89,9 @@ export default function DashboardPage() {
         </div>
 
         <main className="main-content">
-          <div className="dashboard-left">
+          <div className="dashboard-hero-wrap">
             <div id="budget-streak-badge" className="streak-badge streak-badge-topbar hidden" role="status" aria-live="polite"></div>
             <SummaryCard />
-
-            <section className="card chart-card" id="chart-section">
-              <div className="card-header">
-                <h3 data-i18n="expensesByCat">Pengeluaran per Kategori</h3>
-              </div>
-              <div className="chart-body">
-                <div className="donut-wrap" id="donut-wrap">
-                  <svg id="donut-svg" viewBox="0 0 120 120" className="donut-svg"></svg>
-                  <div className="donut-center">
-                    <span id="donut-top-cat" className="donut-center-title">-</span>
-                    <strong id="donut-top-amount" className="donut-center-amount">Rp 0</strong>
-                    <small id="donut-top-pct" className="donut-center-meta">0%</small>
-                  </div>
-                </div>
-                <ul className="category-legend" id="category-legend"></ul>
-              </div>
-            </section>
           </div>
 
           <ReceiptHistoryCard />
@@ -84,6 +99,10 @@ export default function DashboardPage() {
           <TopMerchantsCard />
 
           <ItineraryPreviewCard />
+
+          <WalletsPreviewCard />
+
+          <FinancialClimbPreviewCard />
         </main>
 
         <footer className="app-footer">
@@ -166,7 +185,7 @@ export default function DashboardPage() {
 
               <div className="form-grid">
                 <div className="field full">
-                  <label htmlFor="form-merchant">Konfirmasi Nama Merchant / Toko <span className="req-star" aria-hidden="true">*</span></label>
+                  <label htmlFor="form-merchant"><span data-i18n="formMerchantLbl">Konfirmasi Nama Merchant / Toko</span> <span className="req-star" aria-hidden="true">*</span></label>
                   <div className="merchant-autocomplete-wrap">
                     <input type="text" id="form-merchant" required placeholder="e.g. Starbucks, Indomaret, Kopi Kenangan" autoComplete="off" />
                     <div id="merchant-suggest-chips" className="merchant-suggest-chips hidden" role="listbox" aria-label="Rekomendasi Merchant"></div>
@@ -175,7 +194,7 @@ export default function DashboardPage() {
                 </div>
 
                 <div className="field">
-                  <label htmlFor="form-date-btn">Date <span className="req-star" aria-hidden="true">*</span></label>
+                  <label htmlFor="form-date-btn"><span data-i18n="formDateLbl">Date</span> <span className="req-star" aria-hidden="true">*</span></label>
                   <input type="hidden" id="form-date" />
                   <button type="button" id="form-date-btn" className="custom-date-trigger" aria-haspopup="dialog">
                     <span id="form-date-label">Pilih tanggal</span>
@@ -189,17 +208,18 @@ export default function DashboardPage() {
                 </div>
 
                 <div className="field">
-                  <label htmlFor="form-category">Category <span className="req-star" aria-hidden="true">*</span></label>
+                  <label htmlFor="form-category"><span data-i18n="formCategoryLbl">Category</span> <span className="req-star" aria-hidden="true">*</span></label>
                   <select id="form-category">
-                    <option value="Food n Beverages">Food n Beverages</option>
-                    <option value="Self Reward">Self Reward</option>
-                    <option value="Emergency">Emergency</option>
-                    <option value="Utility">Utility (Custom)</option>
+                    {GLOBAL_FORM_CATEGORIES.map((cat) => (
+                      <option key={cat.value} value={cat.value} data-i18n={cat.i18nKey}>
+                        {cat.labelId}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
-                <div className="field">
-                  <label htmlFor="form-payment">Payment Method <span className="req-star" aria-hidden="true">*</span></label>
+                <div className="field" id="form-payment-wrap">
+                  <label htmlFor="form-payment"><span data-i18n="formPaymentLbl">Payment Method</span> <span className="req-star" aria-hidden="true">*</span></label>
                   <select id="form-payment">
                     <option value="QRIS">QRIS</option>
                     <option value="Tunai">Cash</option>
@@ -211,7 +231,7 @@ export default function DashboardPage() {
                 </div>
 
                 <div className="field" id="form-utility-custom-wrap">
-                  <label htmlFor="form-utility-custom">Custom Utility Name (Private to You)</label>
+                  <label htmlFor="form-utility-custom" data-i18n="formUtilityCustomLbl">Custom Utility Name (Private to You)</label>
                   <input
                     type="text"
                     id="form-utility-custom"
@@ -225,14 +245,14 @@ export default function DashboardPage() {
 
                 <div className="field full">
                   <div className="items-header">
-                    <label>Items &amp; Owner Tags <span className="req-star" aria-hidden="true">*</span></label>
+                    <label><span data-i18n="formItemsLbl">Items &amp; Owner Tags</span> <span className="req-star" aria-hidden="true">*</span></label>
                     <div className="items-header-actions">
                       <span id="items-subtotal" className="items-subtotal hidden">Subtotal: Rp 0</span>
                       <button type="button" id="btn-add-item" className="btn-add-row" title="Add Item" aria-label="Add Item">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                           <path d="M12 5v14M5 12h14" />
                         </svg>
-                        <span>Add</span>
+                        <span data-i18n="formAddBtn">Add</span>
                       </button>
                     </div>
                   </div>
@@ -268,9 +288,9 @@ export default function DashboardPage() {
                 </div>
 
                 <div className="field full">
-                  <label htmlFor="form-location">Lokasi Pembelian (Google Maps)</label>
+                  <label htmlFor="form-location" data-i18n="formLocationLbl">Lokasi Pembelian (Google Maps)</label>
                   <div className="location-input-row">
-                    <input type="text" id="form-location" placeholder="Link Google Maps atau nama tempat (opsional)" />
+                    <input type="text" id="form-location" data-i18n-placeholder="formLocationPh" placeholder="Link Google Maps atau nama tempat (opsional)" />
                     <button type="button" id="btn-get-location" className="btn btn-secondary btn-loc" title="Ambil koordinat GPS saat ini">
                       📍 GPS
                     </button>
@@ -281,22 +301,22 @@ export default function DashboardPage() {
                 </div>
 
                 <div className="field full">
-                  <label htmlFor="form-notes">Notes</label>
-                  <input type="text" id="form-notes" placeholder="Optional (e.g. team lunch)" />
+                  <label htmlFor="form-notes" data-i18n="formNotesLbl">Notes</label>
+                  <input type="text" id="form-notes" data-i18n-placeholder="formNotesPh" placeholder="Optional (e.g. team lunch)" />
                 </div>
 
                 <div className="field full" id="form-itinerary-wrap">
-                  <label htmlFor="form-itinerary-id">🗓️ Hubungkan ke Itinerary (Opsional)</label>
+                  <label htmlFor="form-itinerary-id" data-i18n="formItineraryLbl">🗓️ Hubungkan ke Itinerary (Opsional)</label>
                   <select id="form-itinerary-id">
-                    <option value="">— Tidak dihubungkan ke Itinerary —</option>
+                    <option value="" data-i18n="formItineraryNone">— Tidak dihubungkan ke Itinerary —</option>
                   </select>
                 </div>
 
                 <div className="field full reimburse-field-card">
                   <label className="reimburse-toggle-row" htmlFor="form-reimburse">
                     <div>
-                      <strong>💼 Reimbursement Kantor</strong>
-                      <small className="muted" style={{ display: 'block' }}>Tandai struk ini untuk pengingat klaim pengembalian dana ke kantor.</small>
+                      <strong data-i18n="formReimburseTitle">💼 Reimbursement Kantor</strong>
+                      <small className="muted" style={{ display: 'block' }} data-i18n="formReimburseDesc">Tandai struk ini untuk pengingat klaim pengembalian dana ke kantor.</small>
                     </div>
                     <input type="checkbox" id="form-reimburse" />
                   </label>
@@ -312,8 +332,8 @@ export default function DashboardPage() {
                 <div className="field full reimburse-field-card">
                   <label className="reimburse-toggle-row" htmlFor="form-share-social">
                     <div>
-                      <strong>📸 Bagikan ke Social Journal setelah simpan?</strong>
-                      <small className="muted" style={{ display: 'block' }}>Jika dicentang, Anda akan diarahkan ke halaman Social Journal untuk menulis ulasan tempat ini.</small>
+                      <strong data-i18n="formSocialTitle">📸 Bagikan ke Social Journal setelah simpan?</strong>
+                      <small className="muted" style={{ display: 'block' }} data-i18n="formSocialDesc">Jika dicentang, Anda akan diarahkan ke halaman Social Journal untuk menulis ulasan tempat ini.</small>
                     </div>
                     <input type="checkbox" id="form-share-social" />
                   </label>
@@ -332,8 +352,8 @@ export default function DashboardPage() {
             <div className="modal-footer">
               <button type="button" id="btn-delete-tx" className="btn btn-danger hidden">Delete</button>
               <div className="footer-right">
-                <button type="button" className="btn btn-ghost" data-close="modal-receipt">Cancel</button>
-                <button type="submit" className="btn btn-primary">Save &amp; Sync</button>
+                <button type="button" className="btn btn-ghost" data-close="modal-receipt" data-i18n="btnCancel">Cancel</button>
+                <button type="submit" className="btn btn-primary" data-i18n="btnSaveSync">Save &amp; Sync</button>
               </div>
             </div>
           </form>
@@ -534,6 +554,61 @@ export default function DashboardPage() {
                   <span className="account-badge" id="account-tier">-</span>
                   <small className="account-joined hidden" id="account-joined-at"></small>
                 </div>
+              </div>
+            </div>
+
+            <div className="settings-section" style={{ marginBottom: '10px' }}>
+              <div className="field">
+                <label htmlFor="account-birthdate-input">Date of Birth / Tanggal Lahir</label>
+                <CustomDatePicker
+                  id="account-birthdate-input"
+                  value={accountBirthDate}
+                  maxDate={DatePickerHelper.getTodayISO()}
+                  placeholder="Pilih tanggal lahir"
+                  ariaLabel="Date of Birth"
+                  onChange={(val) => {
+                    setAccountBirthDate(val);
+                    try {
+                      const raw = localStorage.getItem('catatstruk_auth_v1');
+                      const auth = raw ? JSON.parse(raw) : null;
+                      const uname = auth?.user?.username || (isDemoSession() ? 'demo_guest' : 'guest');
+                      const finKey = `catatstruk_finplan_v1_${uname}`;
+                      const curRaw = localStorage.getItem(finKey);
+                      const cur = curRaw ? JSON.parse(curRaw) : {};
+                      cur.birthDate = val;
+                      localStorage.setItem(finKey, JSON.stringify(cur));
+                      window.dispatchEvent(new CustomEvent('catatstruk-birthdate-updated', { detail: val }));
+                    } catch { }
+                  }}
+                />
+                <small className="muted" style={{ display: 'block', marginTop: '4px' }}>
+                  Digunakan untuk menghitung umur pada Financial Planner.
+                </small>
+              </div>
+              <div className="field" style={{ marginTop: '10px' }}>
+                <label>Gender / Jenis Kelamin</label>
+                <CustomSelect
+                  value={accountGender}
+                  onChange={(val) => {
+                    setAccountGender(val);
+                    try {
+                      const raw = localStorage.getItem('catatstruk_auth_v1');
+                      const auth = raw ? JSON.parse(raw) : null;
+                      const uname = auth?.user?.username || (isDemoSession() ? 'demo_guest' : 'guest');
+                      const finKey = `catatstruk_finplan_v1_${uname}`;
+                      const curRaw = localStorage.getItem(finKey);
+                      const cur = curRaw ? JSON.parse(curRaw) : {};
+                      cur.gender = val;
+                      localStorage.setItem(finKey, JSON.stringify(cur));
+                      window.dispatchEvent(new CustomEvent('catatstruk-gender-updated', { detail: val }));
+                    } catch { }
+                  }}
+                  options={[
+                    { value: '', label: '— Pilih Gender —' },
+                    { value: 'male', label: 'Laki-laki (Male)' },
+                    { value: 'female', label: 'Perempuan (Female)' },
+                  ]}
+                />
               </div>
             </div>
 
@@ -982,8 +1057,8 @@ export default function DashboardPage() {
                 </svg>
               </div>
               <div>
-                <h3 id="whats-new-title" className="whats-new-wa-title">Fitur Baru untuk Catatanmu</h3>
-                <p id="whats-new-subtitle" className="whats-new-cs-sub">Semua yang kamu butuhkan untuk catat struk, patungan, dan berbagi tempat.</p>
+                <h3 id="whats-new-title" className="whats-new-wa-title">Fitur Baru di JourniPay</h3>
+                <p id="whats-new-subtitle" className="whats-new-cs-sub">Jalur Keuangan, Dompet Digital, Catatan Cicilan &amp; Tabungan Itinerary.</p>
               </div>
             </div>
 

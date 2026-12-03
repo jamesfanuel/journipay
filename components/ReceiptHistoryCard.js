@@ -1,5 +1,7 @@
 'use client';
 
+import { GLOBAL_FORM_CATEGORIES } from '@/lib/categories';
+
 export default function ReceiptHistoryCard() {
   return (
     <section className="card transactions-card" id="history-section">
@@ -8,10 +10,11 @@ export default function ReceiptHistoryCard() {
         <div className="filter-row" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
           <select id="category-filter" className="mini-select" aria-label="Filter Category">
             <option value="all" data-i18n="allCategories">Semua Kategori</option>
-            <option value="Food n Beverages">Food n Beverages</option>
-            <option value="Self Reward">Self Reward</option>
-            <option value="Emergency">Emergency</option>
-            <option value="Utility">Utility</option>
+            {GLOBAL_FORM_CATEGORIES.map((cat) => (
+              <option key={cat.value} value={cat.value} data-i18n={cat.i18nKey}>
+                {cat.labelId}
+              </option>
+            ))}
           </select>
         </div>
       </div>
@@ -53,6 +56,29 @@ export default function ReceiptHistoryCard() {
       <div id="tx-pagination" className="tx-pagination hidden" aria-label="Pagination"></div>
       <div className="empty-state hidden" id="empty-state">
         <p data-i18n="emptyMonth">Belum ada struk tercatat di periode ini.</p>
+      </div>
+
+      {/* Merged: Donut & Category Breakdown right below Riwayat Struk */}
+      <div
+        className="chart-card-embedded"
+        id="chart-section"
+        style={{
+          marginTop: '18px',
+          paddingTop: '18px',
+          borderTop: '1px solid var(--border)',
+        }}
+      >
+        <div className="chart-body">
+          <div className="donut-wrap" id="donut-wrap">
+            <svg id="donut-svg" viewBox="0 0 120 120" className="donut-svg"></svg>
+            <div className="donut-center">
+              <span id="donut-top-cat" className="donut-center-title">-</span>
+              <strong id="donut-top-amount" className="donut-center-amount">Rp 0</strong>
+              <small id="donut-top-pct" className="donut-center-meta">0%</small>
+            </div>
+          </div>
+          <ul className="category-legend" id="category-legend"></ul>
+        </div>
       </div>
 
       <input type="file" id="input-camera" accept="image/*" capture="environment" className="visually-hidden" tabIndex={-1} aria-hidden="true" />
